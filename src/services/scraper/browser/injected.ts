@@ -212,12 +212,16 @@ export function getInjectedBeforeContentLoadedScript(): string {
 
       // Handshake initiation
       function triggerPageLoadAndStateScan() {
-        window.ReactNativeWebView.postMessage(JSON.stringify({
-          type: 'HANDSHAKE_REQUEST',
-          url: window.location.href,
-          timestamp: Date.now(),
-          title: document.title
-        }));
+        try {
+          if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'HANDSHAKE_REQUEST',
+              url: window.location.href || '',
+              timestamp: Date.now(),
+              title: document.title || ''
+            }));
+          }
+        } catch (err) {}
       }
 
       if (document.readyState === 'loading') {
@@ -236,7 +240,7 @@ export function getInjectedBeforeContentLoadedScript(): string {
         
         mutationDebounceTimer = setTimeout(() => {
           window.ReactNativeWebView.postMessage(JSON.stringify({
-            type: 'DOM_CHANGED',
+            type: 'DOM_MUTATED',
             url: window.location.href,
             timestamp: Date.now()
           }));
@@ -344,6 +348,8 @@ export function getAgentCommandAPI(): string {
 
                     if (hasInteractiveChild && !isClickableTag) {
                       candidateLogs.push({ tagName, text: text.substring(0, 30) + '...', accepted: false, reason: 'Skipped container because it has interactive child elements' });
+                    } else if (!isInteractive) {
+                      candidateLogs.push({ tagName, text: text.substring(0, 30) + '...', accepted: false, reason: 'Skipped non-interactive tag (plain div/p/span without click handler or pointer cursor)' });
                     } else {
                       let cleanLink = true;
                       if (tagName === 'a') {
@@ -374,7 +380,7 @@ export function getAgentCommandAPI(): string {
                           }
                         }
                         
-                        if (/please wait|generating|wait\s*\d+/i.test(text)) {
+                        if (/please wait\s*\d+|generating link\b|wait\s*\d+\s*s/i.test(text)) {
                           score = 0;
                           candidateLogs.push({ tagName, text, accepted: false, reason: 'Element is in waiting/countdown state' });
                         }
@@ -469,7 +475,13 @@ export function getAgentCommandAPI(): string {
 
         executeCommand: function(cmd) {
           try {
-            console.log("[SCRAPER_AGENT] Executing RN command: " + cmd.type + " with details: " + JSON.stringify(cmd));
+            const cmdId = cmd.id || 'unknown_cmd';
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'LOG',
+              logType: 'info',
+              message: '[SCRAPER_AGENT] WebView received RN command (' + cmdId + '): ' + cmd.type + ' selector=' + (cmd.selector || 'n/a')
+            }));
+
             if (cmd.type === 'CLICK') {
               const result = this.findCandidates();
               const target = result.candidates.find(c => c.label === cmd.selector);
@@ -498,10 +510,30 @@ export function getAgentCommandAPI(): string {
                 }
                 locate(document.body);
                 if (nodeToClick) {
+                  // Normalize target="_blank" to "_self" so react-native-webview navigates in-place
+                  if (nodeToClick.tagName && nodeToClick.tagName.toLowerCase() === 'a') {
+                    if (nodeToClick.getAttribute('target') === '_blank') {
+                      nodeToClick.setAttribute('target', '_self');
+                    }
+                  }
+
+                  // Override window.open temporarily to navigate current frame
+                  const origWindowOpen = window.open;
+                  window.open = function(url) {
+                    if (url) {
+                      window.location.href = url;
+                    }
+                    return window;
+                  };
+
                   // High-fidelity human-like click sequence
                   nodeToClick.scrollIntoView({ behavior: 'smooth', block: 'center' });
                   
-                  console.log("[SCRAPER_AGENT] Dispatching high-fidelity click to: " + target.text + " selector: " + cmd.selector);
+                  window.ReactNativeWebView.postMessage(JSON.stringify({
+                    type: 'LOG',
+                    logType: 'info',
+                    message: '[SCRAPER_AGENT] Executing click (' + cmdId + ') on: "' + target.text + '" selector=' + cmd.selector
+                  }));
                   
                   const opts = { bubbles: true, cancelable: true, view: window };
                   nodeToClick.dispatchEvent(new MouseEvent('mouseover', opts));
@@ -516,21 +548,46 @@ export function getAgentCommandAPI(): string {
                   
                   nodeToClick.click();
                   
+                  // Restore window.open after short delay
+                  setTimeout(function() {
+                    window.open = origWindowOpen;
+                  }, 1000);
+
+                  // Allow native browser navigation or in-page JS event execution without forcing a page reload
+
+                  window.ReactNativeWebView.postMessage(JSON.stringify({
+                    type: 'LOG',
+                    logType: 'info',
+                    message: '[SCRAPER_AGENT] Click execution complete (' + cmdId + ') on: "' + target.text + '"'
+                  }));
+
                   window.ReactNativeWebView.postMessage(JSON.stringify({
                     type: 'BUTTON_CLICKED',
                     url: window.location.href,
                     timestamp: Date.now(),
                     buttonSelector: cmd.selector,
-                    buttonText: target.text
+                    buttonText: target.text,
+                    commandId: cmdId
                   }));
                   return true;
                 }
               }
+              window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'LOG',
+                logType: 'warn',
+                message: '[SCRAPER_AGENT] Failed to find target node (' + cmdId + ') for selector: ' + cmd.selector
+              }));
               return false;
             } else if (cmd.type === 'SCROLL') {
               window.scrollBy({ top: 300, behavior: 'smooth' });
               return true;
             } else if (cmd.type === 'GET_FINGERPRINT') {
+              window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'LOG',
+                logType: 'info',
+                message: '[SCRAPER_AGENT] Executing GET_FINGERPRINT (' + cmdId + ')'
+              }));
+
               const fingerprint = this.getFingerprint();
               const result = this.findCandidates();
               const bodyText = document.body ? document.body.innerText : '';
@@ -540,6 +597,12 @@ export function getAgentCommandAPI(): string {
                 snapshot = this.getCompactSnapshot();
               }
               
+              window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'LOG',
+                logType: 'info',
+                message: '[SCRAPER_AGENT] GET_FINGERPRINT complete (' + cmdId + ') fingerprint=' + fingerprint
+              }));
+
               window.ReactNativeWebView.postMessage(JSON.stringify({
                 type: 'DOM_CHANGED',
                 url: window.location.href,

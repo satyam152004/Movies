@@ -21,7 +21,15 @@ export class StateMachine {
       case 'URL_CHANGED':
       case 'REDIRECT_ATTEMPT':
       case 'HISTORY_CHANGE':
+      case 'WEBVIEW_LOAD_START':
+      case 'WEBVIEW_NAVIGATION':
         nextState = 'PAGE_LOADING';
+        break;
+
+      case 'WEBVIEW_LOAD_END':
+        if (currentState === 'INIT') {
+          nextState = 'PAGE_LOADING';
+        }
         break;
 
       case 'NETWORK_BUSY':
@@ -61,7 +69,8 @@ export class StateMachine {
           currentState === 'PAGE_STABLE' ||
           currentState === 'MEDIATOR_IDLE' ||
           currentState === 'MEDIATOR_WAITING_TIMER' ||
-          currentState === 'CLASSIFYING'
+          currentState === 'CLASSIFYING' ||
+          currentState === 'ACTION_RUNNING'
         ) {
           session.updateState('CLASSIFYING');
           const classification = classifyFn();

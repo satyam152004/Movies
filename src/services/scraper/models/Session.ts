@@ -11,6 +11,9 @@ export interface ClickRecord {
   timestamp: number;
   clickCount: number;
   stateBeforeClick: ScraperState;
+  navigationCount?: number;
+  tagName?: string;
+  href?: string;
 }
 
 export interface BrowserSession {

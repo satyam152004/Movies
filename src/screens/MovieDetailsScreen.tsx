@@ -349,9 +349,21 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
 
         if (!scrapedMirrors || scrapedMirrors.length === 0) {
           if (scraper.isDirectFileUrl(originalPortalUrl)) {
+            scraper.log(
+              `[DownloadFlow] Direct URL detected: ${originalPortalUrl}`,
+              'info',
+            );
+            scraper.log(
+              `[DownloadFlow] Starting download: ${movie.title}`,
+              'success',
+            );
             onStartDownload(movie.title, size, originalPortalUrl);
             setIsDownloadsVisible(false);
           } else {
+            scraper.log(
+              `[DownloadFlow] Resolution failed for portal URL: ${originalPortalUrl}`,
+              'warn',
+            );
             setDownloadError(
               'Unable to prepare download.\nThis source requires additional verification.',
             );
@@ -364,26 +376,24 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         const mirror = scrapedMirrors[0];
         setResolvingUrl(null);
         setResolvingMirrorUrl(mirror.url);
+        scraper.log(`[DownloadFlow] Mirror received: ${mirror.url}`, 'info');
 
-        const isScrapable =
-          mirror.url.includes('hubcloud') ||
-          mirror.url.includes('gamerxyt') ||
-          mirror.url.includes('pixeldrain') ||
-          mirror.url.includes('buzz');
-
-        if (!isScrapable) {
-          if (scraper.isDirectFileUrl(mirror.url)) {
-            onStartDownload(movie.title, size, mirror.url);
-            setIsDownloadsVisible(false);
-          } else {
-            setDownloadError(
-              'Unable to prepare download.\nThis source requires additional verification.',
-            );
-          }
+        if (scraper.isDirectFileUrl(mirror.url)) {
+          scraper.log(
+            `[DownloadFlow] Direct URL detected: ${mirror.url}`,
+            'info',
+          );
+          scraper.log(
+            `[DownloadFlow] Starting download: ${movie.title}`,
+            'success',
+          );
+          onStartDownload(movie.title, size, mirror.url);
+          setIsDownloadsVisible(false);
           setResolvingMirrorUrl(null);
           return;
         }
 
+        scraper.log(`[DownloadFlow] Resolving mirror: ${mirror.url}`, 'info');
         const scrapedDirect = await scraper.scrapeDirectDownloadPage(
           mirror.url,
         );
@@ -393,9 +403,21 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
 
         if (!scrapedDirect || scrapedDirect.length === 0) {
           if (scraper.isDirectFileUrl(mirror.url)) {
+            scraper.log(
+              `[DownloadFlow] Direct URL detected: ${mirror.url}`,
+              'info',
+            );
+            scraper.log(
+              `[DownloadFlow] Starting download: ${movie.title}`,
+              'success',
+            );
             onStartDownload(movie.title, size, mirror.url);
             setIsDownloadsVisible(false);
           } else {
+            scraper.log(
+              `[DownloadFlow] Resolution failed: ${mirror.url}`,
+              'warn',
+            );
             setDownloadError(
               'Unable to prepare download.\nThis source requires additional verification.',
             );
@@ -404,24 +426,35 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           return;
         }
 
-        // Step 3: Grab first direct link
+        // Step 3: Grab first direct link candidate
         const directLink = scrapedDirect[0];
         setResolvingMirrorUrl(null);
         setResolvingFinalUrl(directLink.url);
 
-        const isGenerator =
-          directLink.url.includes('gamerxyt') ||
-          directLink.url.includes('hubcloud.php') ||
-          /generate/i.test(directLink.label);
-
-        if (!isGenerator) {
+        if (scraper.isDirectFileUrl(directLink.url)) {
+          scraper.log(
+            `[DownloadFlow] Direct URL detected: ${directLink.url}`,
+            'info',
+          );
+          scraper.log(
+            `[DownloadFlow] Resolution successful: ${directLink.url}`,
+            'success',
+          );
+          scraper.log(
+            `[DownloadFlow] Starting download: ${movie.title}`,
+            'success',
+          );
           onStartDownload(movie.title, size, directLink.url);
           setIsDownloadsVisible(false);
           setResolvingFinalUrl(null);
           return;
         }
 
-        // Step 4: Resolve final cloud servers from generator page
+        // Step 4: Resolve intermediate cloud servers / generator page
+        scraper.log(
+          `[DownloadFlow] Resolving intermediate link: ${directLink.url}`,
+          'info',
+        );
         const scrapedFinal = await scraper.scrapeDirectDownloadPage(
           directLink.url,
         );
@@ -431,9 +464,25 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
 
         if (!scrapedFinal || scrapedFinal.length === 0) {
           if (scraper.isDirectFileUrl(directLink.url)) {
+            scraper.log(
+              `[DownloadFlow] Direct URL detected: ${directLink.url}`,
+              'info',
+            );
+            scraper.log(
+              `[DownloadFlow] Resolution successful: ${directLink.url}`,
+              'success',
+            );
+            scraper.log(
+              `[DownloadFlow] Starting download: ${movie.title}`,
+              'success',
+            );
             onStartDownload(movie.title, size, directLink.url);
             setIsDownloadsVisible(false);
           } else {
+            scraper.log(
+              `[DownloadFlow] Resolution failed: ${directLink.url}`,
+              'warn',
+            );
             setDownloadError(
               'Unable to prepare download.\nThis source requires additional verification.',
             );
@@ -447,6 +496,25 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         setResolvingFinalUrl(null);
         setResolvingServerUrl(serverLink.url);
 
+        if (scraper.isDirectFileUrl(serverLink.url)) {
+          scraper.log(
+            `[DownloadFlow] Direct URL detected: ${serverLink.url}`,
+            'info',
+          );
+          scraper.log(
+            `[DownloadFlow] Resolution successful: ${serverLink.url}`,
+            'success',
+          );
+          scraper.log(
+            `[DownloadFlow] Starting download: ${movie.title}`,
+            'success',
+          );
+          onStartDownload(movie.title, size, serverLink.url);
+          setIsDownloadsVisible(false);
+          setResolvingServerUrl(null);
+          return;
+        }
+
         let resolvedDirect: string | null = null;
         try {
           resolvedDirect = await scraper.scrapeDirectFileHost(serverLink.url);
@@ -455,9 +523,25 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
             return;
           }
           if (scraper.isDirectFileUrl(serverLink.url)) {
+            scraper.log(
+              `[DownloadFlow] Direct URL detected: ${serverLink.url}`,
+              'info',
+            );
+            scraper.log(
+              `[DownloadFlow] Resolution successful: ${serverLink.url}`,
+              'success',
+            );
+            scraper.log(
+              `[DownloadFlow] Starting download: ${movie.title}`,
+              'success',
+            );
             onStartDownload(movie.title, size, serverLink.url);
             setIsDownloadsVisible(false);
           } else {
+            scraper.log(
+              `[DownloadFlow] Resolution failed: ${serverLink.url}`,
+              'warn',
+            );
             setDownloadError(
               'Unable to prepare download.\nThis source requires additional verification.',
             );
@@ -470,18 +554,40 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           return;
         }
 
-        if (resolvedDirect) {
+        if (resolvedDirect && scraper.isDirectFileUrl(resolvedDirect)) {
+          scraper.log(
+            `[DownloadFlow] Resolution successful: ${resolvedDirect}`,
+            'success',
+          );
+          scraper.log(
+            `[DownloadFlow] Starting download: ${movie.title}`,
+            'success',
+          );
           onStartDownload(movie.title, size, resolvedDirect);
           setIsDownloadsVisible(false);
+        } else if (scraper.isDirectFileUrl(serverLink.url)) {
+          scraper.log(
+            `[DownloadFlow] Direct URL detected: ${serverLink.url}`,
+            'info',
+          );
+          scraper.log(
+            `[DownloadFlow] Resolution successful: ${serverLink.url}`,
+            'success',
+          );
+          scraper.log(
+            `[DownloadFlow] Starting download: ${movie.title}`,
+            'success',
+          );
+          onStartDownload(movie.title, size, serverLink.url);
+          setIsDownloadsVisible(false);
         } else {
-          if (scraper.isDirectFileUrl(serverLink.url)) {
-            onStartDownload(movie.title, size, serverLink.url);
-            setIsDownloadsVisible(false);
-          } else {
-            setDownloadError(
-              'Unable to prepare download.\nThis source requires additional verification.',
-            );
-          }
+          scraper.log(
+            '[DownloadFlow] Resolution failed: Could not obtain direct download URL',
+            'warn',
+          );
+          setDownloadError(
+            'Unable to prepare download.\nThis source requires additional verification.',
+          );
         }
         setResolvingServerUrl(null);
       } catch (err: any) {

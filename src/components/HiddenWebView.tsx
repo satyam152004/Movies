@@ -30,7 +30,15 @@ export const HiddenWebView: React.FC = () => {
       onSessionCompletedRef.current = onCompleted;
 
       const engine = new ScraperEngine(
-        script => {
+        (script, cmdId) => {
+          console.log(
+            `[HiddenWebView] injectJS commandId=${cmdId || 'n/a'} activeUrl="${
+              activeUrl || ''
+            }" loading=${Boolean(
+              scraperEngineRef.current &&
+                (scraperEngineRef.current as any).webViewLoading,
+            )}`,
+          );
           webViewRef.current?.injectJavaScript(script);
         },
         (result, error) => {
@@ -129,6 +137,7 @@ export const HiddenWebView: React.FC = () => {
   // Enforce Max Runtime global limit
   useEffect(() => {
     if (activeUrl) {
+      console.log('[ScraperEngine] WebView created');
       const maxRuntime = sessionRequestRef.current?.maxRuntime || 90000;
       if (timerRef.current) {
         clearTimeout(timerRef.current);
@@ -158,14 +167,56 @@ export const HiddenWebView: React.FC = () => {
   return (
     <View style={styles.container}>
       <WebViewComp
+        key={activeUrl}
         ref={webViewRef}
         source={{uri: activeUrl}}
         userAgent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
         injectedJavaScriptBeforeContentLoaded={injectedJSBeforeContent}
         javaScriptEnabled={true}
         domStorageEnabled={true}
+        setSupportMultipleWindows={false}
+        onOpenWindow={(syntheticEvent: any) => {
+          const {targetUrl} = syntheticEvent.nativeEvent || {};
+          if (targetUrl && webViewRef.current) {
+            console.log(
+              '[ScraperEngine] Popup window requested; redirecting main frame to:',
+              targetUrl,
+            );
+            webViewRef.current.injectJavaScript(
+              `window.location.href = "${targetUrl}"; true;`,
+            );
+          }
+        }}
         startInLoadingState={true}
         mixContentMode="always"
+        onLoadStart={({nativeEvent}: any) => {
+          if (scraperEngineRef.current) {
+            scraperEngineRef.current.handleWebViewLoadStart(
+              nativeEvent.url || activeUrl || '',
+            );
+          }
+        }}
+        onLoad={({nativeEvent}: any) => {
+          console.log(
+            '[ScraperEngine] onLoad:',
+            nativeEvent.url || activeUrl || '',
+          );
+        }}
+        onLoadEnd={({nativeEvent}: any) => {
+          if (scraperEngineRef.current) {
+            scraperEngineRef.current.handleWebViewLoadEnd(
+              nativeEvent.url || activeUrl || '',
+            );
+          }
+        }}
+        onNavigationStateChange={({url, loading}: any) => {
+          if (scraperEngineRef.current) {
+            scraperEngineRef.current.handleWebViewNavigation(
+              url || activeUrl || '',
+              loading,
+            );
+          }
+        }}
         onMessage={(event: any) => {
           if (scraperEngineRef.current) {
             scraperEngineRef.current.handleBrowserMessage(
@@ -174,13 +225,22 @@ export const HiddenWebView: React.FC = () => {
           }
         }}
         onError={(err: any) => {
-          handleSessionFailure(
-            `WebView content load error: ${
-              err.nativeEvent.description || 'Load failed'
-            }`,
-          );
+          console.error('[ScraperEngine] WebView error:', err.nativeEvent);
+          if (scraperEngineRef.current) {
+            scraperEngineRef.current.handleWebViewError(err.nativeEvent);
+          } else {
+            handleSessionFailure(
+              `WebView content load error: ${
+                err.nativeEvent.description || 'Load failed'
+              }`,
+            );
+          }
         }}
         onHttpError={(err: any) => {
+          console.warn('[ScraperEngine] WebView HTTP error:', err.nativeEvent);
+          if (scraperEngineRef.current) {
+            scraperEngineRef.current.handleWebViewHttpError(err.nativeEvent);
+          }
           const statusCode = err.nativeEvent.statusCode;
           const currentUrl = err.nativeEvent.url || activeUrl || '';
 

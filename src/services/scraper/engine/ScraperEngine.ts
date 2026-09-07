@@ -1,16 +1,16 @@
-import {EventBus} from './EventBus';
-import {CommandQueue} from './CommandQueue';
-import {BrowserSession} from './BrowserSession';
-import {ClickHistory} from './ClickHistory';
-import {Diagnostics} from './Diagnostics';
-import {RetryManager} from './RetryManager';
-import {StrategyRegistry} from './StrategyRegistry';
-import {StateMachine} from './StateMachine';
-import {BrowserEvent, DownloadEvent} from '../models/Events';
-import {ScraperCommand} from '../models/Commands';
-import {ScraperSessionRequest, ScraperSessionResult} from '../../scraper.types';
+import { EventBus } from './EventBus';
+import { CommandQueue } from './CommandQueue';
+import { BrowserSession } from './BrowserSession';
+import { ClickHistory } from './ClickHistory';
+import { Diagnostics } from './Diagnostics';
+import { RetryManager } from './RetryManager';
+import { StrategyRegistry } from './StrategyRegistry';
+import { StateMachine } from './StateMachine';
+import { BrowserEvent, DownloadEvent } from '../models/Events';
+import { ScraperCommand } from '../models/Commands';
+import { ScraperSessionRequest, ScraperSessionResult } from '../../scraper.types';
 
-import {getAgentCommandAPI} from '../browser/injected';
+import { getAgentCommandAPI } from '../browser/injected';
 
 export class ScraperEngine {
   private eventBus: EventBus;
@@ -21,14 +21,26 @@ export class ScraperEngine {
   private stateMachine: StateMachine;
 
   private session: BrowserSession | null = null;
-  private injectJS: (script: string) => void;
+  private injectJS: (script: string, commandId?: string) => void;
   private onCompleted: (
     result: ScraperSessionResult | null,
     error?: any,
   ) => void;
+  private initTimeout?: ReturnType<typeof setTimeout>;
+  private isActionPending = false;
+  private webViewLoading = false;
+  private lastStableFingerprint = '';
+  private lastProcessedFingerprint = '';
+  private lastProcessedUrl = '';
+  private activeCommandId: string | null = null;
+  private dispatchedCommandId: string | null = null;
+  private fpLoopCount: Map<string, number> = new Map();
+  private pendingScans: Set<string> = new Set();
+  private pendingFingerprintScan = false;
+  private isTerminal = false;
 
   constructor(
-    injectJS: (script: string) => void,
+    injectJS: (script: string, commandId?: string) => void,
     onCompleted: (result: ScraperSessionResult | null, error?: any) => void,
   ) {
     this.injectJS = injectJS;
@@ -40,14 +52,261 @@ export class ScraperEngine {
     this.strategyRegistry = StrategyRegistry.getInstance();
     this.stateMachine = new StateMachine();
 
-    this.commandQueue = new CommandQueue(async cmd =>
-      this.executeCommandOnAgent(cmd),
+    this.commandQueue = new CommandQueue(
+      async cmd => this.executeCommandOnAgent(cmd),
+      cmd => this.shouldExecuteCommand(cmd),
     );
 
     this.setupEventHandlers();
   }
 
+  private shouldExecuteCommand(cmd: ScraperCommand): boolean {
+    if (this.isTerminal || !this.session) {
+      const scraper =
+        require('../../scraper.service').ScraperService.getInstance();
+      scraper.log(
+        `[CommandQueue] DROP commandId=${cmd.id} type=${cmd.type} reason=session_terminal_or_null`,
+      );
+      return false;
+    }
+    if (cmd.type === 'GET_FINGERPRINT') {
+      return true;
+    }
+    if (cmd.type === 'CLICK') {
+      const isCurrentActive =
+        this.isActionPending &&
+        this.activeCommandId === cmd.id &&
+        this.dispatchedCommandId !== cmd.id;
+
+      const scraper =
+        require('../../scraper.service').ScraperService.getInstance();
+
+      if (!isCurrentActive) {
+        scraper.log(
+          `[CommandQueue] DROP commandId=${cmd.id} reason=stale_or_inactive (activeCmdId=${this.activeCommandId}, dispatchedCmdId=${this.dispatchedCommandId}, isActionPending=${this.isActionPending}, state=${this.session.data.currentState})`,
+        );
+        scraper.log(
+          `[ActionLifecycle] CLICK_CANCELLED commandId=${cmd.id} reason=stale_or_inactive`,
+        );
+        if (
+          cmd.selector &&
+          this.session &&
+          this.activeCommandId === cmd.id &&
+          this.dispatchedCommandId !== cmd.id
+        ) {
+          this.clickHistory.rollbackClick(this.session, cmd.selector, '');
+        }
+        return false;
+      }
+
+      scraper.log(
+        `[CommandQueue] VALIDATION commandId=${cmd.id} result=VALID (activeCmdId=${this.activeCommandId}, state=${this.session.data.currentState})`,
+      );
+      return true;
+    }
+    return true;
+  }
+
+  private startInitTimeout(): void {
+    this.clearInitTimeout();
+    this.initTimeout = setTimeout(() => {
+      if (!this.session) {
+        return;
+      }
+      if (this.session.data.currentState === 'INIT') {
+        this.stopSession('WebView initialization timeout');
+      }
+    }, 10000);
+  }
+
+  private clearInitTimeout(): void {
+    if (this.initTimeout) {
+      clearTimeout(this.initTimeout);
+      this.initTimeout = undefined;
+    }
+  }
+
+  private finishAction(
+    reason: string,
+    commandId?: string,
+  ): void {
+    if (!this.isActionPending) {
+      return;
+    }
+
+    if (
+      commandId &&
+      this.activeCommandId &&
+      commandId !== this.activeCommandId
+    ) {
+      console.log(
+        `[ScraperEngine] Ignoring completion for stale command ${commandId}`,
+      );
+      return;
+    }
+
+    this.isActionPending = false;
+    this.activeCommandId = null;
+    this.dispatchedCommandId = null;
+    this.clearActionTransitionTimeout();
+
+    const scraper =
+      require('../../scraper.service').ScraperService.getInstance();
+
+    scraper.log(`[ScraperEngine] Action finished (${reason}).`);
+    this.enqueueSingleFingerprintScan(`action_finished:${reason}`);
+  }
+
+  private pendingScanTimeout?: ReturnType<typeof setTimeout>;
+
+  private resetPendingFingerprintScan(): void {
+    this.pendingFingerprintScan = false;
+    if (this.pendingScanTimeout) {
+      clearTimeout(this.pendingScanTimeout);
+      this.pendingScanTimeout = undefined;
+    }
+  }
+
+  private requestFingerprintScan(
+    reason: string,
+    delayMs?: number,
+  ): void {
+    if (this.isTerminal || !this.session) {
+      return;
+    }
+
+    // Force reset pending lock for high-priority page lifecycle transitions
+    const isPriorityLifecycle =
+      reason.startsWith('init_scan') ||
+      reason.startsWith('load_end') ||
+      reason.startsWith('action_finished') ||
+      reason.startsWith('retry_scan');
+
+    if (isPriorityLifecycle) {
+      this.resetPendingFingerprintScan();
+    }
+
+    if (this.pendingFingerprintScan) {
+      if (reason !== 'dom_mutation' && reason !== 'idle_scan') {
+        const scraper =
+          require('../../scraper.service').ScraperService.getInstance();
+        scraper.log(
+          `[ScraperEngine] Fingerprint scan already pending; skipping (${reason})`,
+        );
+      }
+      return;
+    }
+
+    this.pendingFingerprintScan = true;
+
+    // Safety timeout: reset pending lock after 4s if WebView drops in-flight scan during page navigation
+    if (this.pendingScanTimeout) {
+      clearTimeout(this.pendingScanTimeout);
+    }
+    this.pendingScanTimeout = setTimeout(() => {
+      if (this.pendingFingerprintScan) {
+        const scraper =
+          require('../../scraper.service').ScraperService.getInstance();
+        scraper.log(
+          `[ScraperEngine] Pending fingerprint scan timed out (4s); resetting lock.`,
+        );
+        this.resetPendingFingerprintScan();
+      }
+    }, 4000);
+
+    const scraper =
+      require('../../scraper.service').ScraperService.getInstance();
+    scraper.log(`[ScraperEngine] RESCAN_TRIGGERED (${reason})`);
+
+    const id = `fingerprint_${reason}_${Date.now()}`;
+    this.commandQueue.enqueue({
+      id,
+      type: 'GET_FINGERPRINT',
+      delayMs,
+    });
+  }
+
+  private enqueueSingleFingerprintScan(
+    reason: string,
+    delayMs?: number,
+  ): void {
+    this.requestFingerprintScan(reason, delayMs);
+  }
+
+  private actionTransitionTimeout?: ReturnType<typeof setTimeout>;
+
+  private startActionTransitionTimeout(
+    commandId: string,
+    actionText: string,
+    selector: string,
+    fingerprint: string,
+  ): void {
+    this.clearActionTransitionTimeout();
+    const scraper =
+      require('../../scraper.service').ScraperService.getInstance();
+    scraper.log(
+      `[ScraperEngine] ACTION_RUNNING started commandId=${commandId} action="${actionText}" fingerprint=${fingerprint} timeout=10000ms`,
+    );
+
+    this.actionTransitionTimeout = setTimeout(() => {
+      if (this.session && this.isActionPending) {
+        const wasDispatched = this.dispatchedCommandId === commandId;
+
+        if (!wasDispatched) {
+          scraper.log(
+            `[ScraperEngine] Action timeout before CLICK dispatch; rolling back ClickHistory commandId=${commandId}`,
+          );
+          this.clickHistory.rollbackClick(this.session, selector, '');
+          this.finishAction('action_timeout_before_dispatch', commandId);
+          return;
+        }
+
+        scraper.log(
+          `[ScraperEngine] Bounded action transition timeout (10s) reached action="${actionText}" commandId=${commandId} fingerprint=${fingerprint} resetting isActionPending`,
+        );
+
+        this.clickHistory.registerTimedOutAction(
+          selector,
+          actionText,
+          fingerprint,
+        );
+
+        const startTime =
+          (this.session.data.diagnostics as any)?.startTime || Date.now();
+        this.session.addStructuredDiagnostic({
+          timestamp: Date.now() - startTime,
+          url: this.session.data.currentUrl,
+          fingerprint: fingerprint,
+          state: this.session.data.currentState,
+          strategy: this.session.data.activeStrategyName || 'Unknown',
+          action: 'ACTION_TRANSITION_TIMEOUT',
+          confidence: 0.1,
+          details: `Bounded action transition timeout (10s) reached for action "${actionText}"`,
+          pendingCommand: commandId,
+          pendingAction: actionText,
+          webViewLoading: this.webViewLoading,
+          actionTransitionElapsedMs: 10000,
+        });
+
+        this.finishAction('action_transition_timeout_10s', commandId);
+        if (this.session.data.currentState === 'ACTION_RUNNING') {
+          this.session.updateState('CLASSIFYING');
+        }
+      }
+    }, 10000);
+  }
+
+  private clearActionTransitionTimeout(): void {
+    if (this.actionTransitionTimeout) {
+      clearTimeout(this.actionTransitionTimeout);
+      this.actionTransitionTimeout = undefined;
+    }
+  }
+
+  private exhaustedPageUrls: Set<string> = new Set();
+
   public startSession(request: ScraperSessionRequest): void {
+    this.isTerminal = false;
     this.session = new BrowserSession(
       request.id,
       request.url,
@@ -58,15 +317,105 @@ export class ScraperEngine {
       request.maxIdleWait || 5000,
     );
 
+    this.isActionPending = false;
+    this.webViewLoading = false;
+    this.lastStableFingerprint = '';
+    this.activeCommandId = null;
+    this.dispatchedCommandId = null;
+    this.fpLoopCount.clear();
+    this.exhaustedPageUrls.clear();
+    this.clickHistory.clearSessionHistory();
+
     console.log(
       `[ScraperEngine] Started session ${request.id} for target: ${request.targetType}`,
     );
+
+    this.startInitTimeout();
+  }
+
+  public handleWebViewLoadStart(url: string): void {
+    if (!this.session) {
+      return;
+    }
+    this.clearInitTimeout();
+    this.resetPendingFingerprintScan();
+    if (this.session.data.currentState === 'ACTION_RUNNING') {
+      const scraper =
+        require('../../scraper.service').ScraperService.getInstance();
+      scraper.log(
+        `[ScraperEngine] ACTION_RUNNING navigation detected url=${url}`,
+      );
+    }
+    if (url && url !== this.session.data.currentUrl) {
+      this.clearActionTransitionTimeout();
+    }
+    this.webViewLoading = true;
+    console.log('[ScraperEngine] onLoadStart:', url);
+    this.eventBus.emit({
+      type: 'WEBVIEW_LOAD_START',
+      url: url || this.session.data.currentUrl,
+      timestamp: Date.now(),
+    });
+  }
+
+  public handleWebViewLoadEnd(url: string): void {
+    if (!this.session || this.isTerminal) {
+      return;
+    }
+    this.clearInitTimeout();
+    this.webViewLoading = false;
+    console.log('[ScraperEngine] onLoadEnd:', url);
+    this.eventBus.emit({
+      type: 'WEBVIEW_LOAD_END',
+      url: url || this.session.data.currentUrl,
+      timestamp: Date.now(),
+    });
+
+    console.log('[ScraperEngine] Injecting page analyzer');
+    this.injectJS(getAgentCommandAPI());
+    this.enqueueSingleFingerprintScan('load_end');
+  }
+
+  public handleWebViewNavigation(url: string, loading: boolean): void {
+    if (!this.session) {
+      return;
+    }
+    this.clearInitTimeout();
+    this.webViewLoading = loading;
+    console.log('[ScraperEngine] onNavigationStateChange:', { url, loading });
+    this.eventBus.emit({
+      type: 'WEBVIEW_NAVIGATION',
+      url: url || this.session.data.currentUrl,
+      loading,
+      timestamp: Date.now(),
+    });
+  }
+
+  public handleWebViewError(nativeEvent: any): void {
+    if (!this.session) {
+      return;
+    }
+    console.error('[ScraperEngine] WebView error:', nativeEvent);
+    this.eventBus.emit({
+      type: 'WEBVIEW_ERROR',
+      url: nativeEvent.url || this.session.data.currentUrl,
+      timestamp: Date.now(),
+      message: nativeEvent.description || 'WebView content load error',
+    });
+  }
+
+  public handleWebViewHttpError(nativeEvent: any): void {
+    if (!this.session) {
+      return;
+    }
+    console.warn('[ScraperEngine] WebView HTTP error:', nativeEvent);
   }
 
   public handleBrowserMessage(messageStr: string): void {
     if (!this.session) {
       return;
     }
+    this.clearInitTimeout();
 
     try {
       const parsed = JSON.parse(messageStr);
@@ -87,9 +436,16 @@ export class ScraperEngine {
   }
 
   public stopSession(errorReason?: string): void {
+    if (this.isTerminal) {
+      return;
+    }
+    this.isTerminal = true;
+
     if (!this.session) {
       return;
     }
+
+    this.clearInitTimeout();
 
     const report = Diagnostics.generateStructuredReport(
       this.session,
@@ -97,11 +453,6 @@ export class ScraperEngine {
     );
 
     if (errorReason) {
-      console.error(`[ScraperEngine] Session failed: ${errorReason}`);
-      console.log(
-        '[ScraperEngine] Diagnostic Report:',
-        JSON.stringify(report, null, 2),
-      );
       this.onCompleted(null, errorReason);
     } else {
       console.log(
@@ -131,6 +482,14 @@ export class ScraperEngine {
     this.commandQueue.clear();
     this.eventBus.clear();
     this.session = null;
+    this.clearActionTransitionTimeout();
+    this.clickHistory.clearTimedOutAction();
+    this.isActionPending = false;
+    this.activeCommandId = null;
+    this.dispatchedCommandId = null;
+    this.pendingScans.clear();
+    this.fpLoopCount.clear();
+    this.webViewLoading = false;
   }
 
   private setupEventHandlers(): void {
@@ -140,14 +499,28 @@ export class ScraperEngine {
         return;
       }
 
+      if (this.session.data.currentState !== 'INIT') {
+        this.clearInitTimeout();
+      }
+
       // Update URL if changed
       if (event.url && event.url !== this.session.data.currentUrl) {
         this.session.updateUrl(event.url);
+        this.lastStableFingerprint = '';
       }
 
-      // If payload contains fingerprint, update
+      // If payload contains fingerprint, update and check for stable fingerprint transition
       if ('fingerprint' in event && event.fingerprint) {
-        this.session.setFingerprint(event.fingerprint);
+        const fp = event.fingerprint as string;
+        this.session.setFingerprint(fp);
+        const hasStableFingerprint = Boolean(fp) && fp !== 'none';
+        if (hasStableFingerprint) {
+          this.webViewLoading = false;
+          if (fp !== this.lastStableFingerprint) {
+            this.lastStableFingerprint = fp;
+            this.clickHistory.clearTimedOutAction();
+          }
+        }
       }
 
       // If payload is log, print
@@ -157,6 +530,91 @@ export class ScraperEngine {
           `[BrowserAgent] [${logEvt.logType || 'info'}] ${logEvt.message}`,
         );
       }
+    });
+
+    // 1a. Button click acknowledgment subscriber with post-click grace period
+    this.eventBus.subscribe('BUTTON_CLICKED', event => {
+      const btnEv = event as any;
+      const commandId = this.activeCommandId;
+      const scraper =
+        require('../../scraper.service').ScraperService.getInstance();
+      scraper.log(
+        `[ActionLifecycle] CLICK_ACKNOWLEDGED commandId=${commandId || 'unknown'} selector="${btnEv.buttonSelector}"`,
+      );
+      scraper.log(
+        `[ScraperEngine] Button click acknowledged by agent: selector="${btnEv.buttonSelector}" text="${btnEv.buttonText}".`,
+      );
+      setTimeout(() => {
+        if (this.isActionPending && this.activeCommandId === commandId) {
+          this.finishAction('post_click_grace_period', commandId || undefined);
+          if (
+            this.session &&
+            this.session.data.currentState === 'ACTION_RUNNING'
+          ) {
+            this.session.updateState('CLASSIFYING');
+          }
+        }
+      }, 1500);
+    });
+
+    // 1b. Direct WebView Lifecycle Event Subscribers
+    this.eventBus.subscribe('WEBVIEW_LOAD_START', event => {
+      if (!this.session) {
+        return;
+      }
+      if (
+        this.isActionPending &&
+        this.activeCommandId &&
+        this.dispatchedCommandId !== this.activeCommandId
+      ) {
+        return;
+      }
+      this.stateMachine.transition(this.session, event, () => ({
+        type: 'PAGE_LOADING',
+        confidence: 0.8,
+        details: 'WebView load started',
+      }));
+    });
+
+    this.eventBus.subscribe('WEBVIEW_LOAD_END', event => {
+      if (!this.session) {
+        return;
+      }
+      if (
+        this.isActionPending &&
+        this.activeCommandId &&
+        this.dispatchedCommandId !== this.activeCommandId
+      ) {
+        return;
+      }
+      this.stateMachine.transition(this.session, event, () => ({
+        type: 'PAGE_LOADING',
+        confidence: 0.8,
+        details: 'WebView load finished',
+      }));
+    });
+
+    this.eventBus.subscribe('WEBVIEW_NAVIGATION', event => {
+      if (!this.session) {
+        return;
+      }
+      if (
+        this.isActionPending &&
+        this.activeCommandId &&
+        this.dispatchedCommandId !== this.activeCommandId
+      ) {
+        return;
+      }
+      this.stateMachine.transition(this.session, event, () => ({
+        type: 'PAGE_LOADING',
+        confidence: 0.8,
+        details: 'WebView navigation updated',
+      }));
+    });
+
+    this.eventBus.subscribe('WEBVIEW_ERROR', event => {
+      const errEv = event as any;
+      this.stopSession(`WebView load error: ${errEv.message || 'Unknown error'}`);
     });
 
     // 2. Handshake registration: inject command API and get initial fingerprint
@@ -174,10 +632,11 @@ export class ScraperEngine {
       this.injectJS(getAgentCommandAPI());
 
       // Trigger state scan
-      this.commandQueue.enqueue({
-        id: 'init_scan',
-        type: 'GET_FINGERPRINT',
-      });
+      this.enqueueSingleFingerprintScan('init_scan');
+    });
+
+    this.eventBus.subscribe('DOM_MUTATED', () => {
+      this.requestFingerprintScan('dom_mutation');
     });
 
     // 3. Process DOM/Mutation events to trigger classification and run actions
@@ -186,25 +645,44 @@ export class ScraperEngine {
         return;
       }
 
+      this.pendingFingerprintScan = false;
+      this.pendingScans.delete('fingerprint');
       const ev = event as any;
+
+      if (!ev.candidates && !ev.fingerprint) {
+        this.requestFingerprintScan('dom_change_empty');
+        return;
+      }
+
       const strategy = this.strategyRegistry.resolve(
         this.session.data.currentUrl,
       );
       const scraper =
         require('../../scraper.service').ScraperService.getInstance();
 
-      scraper.log(
-        `[ScraperEngine] DOM changed on URL: ${
-          this.session.data.currentUrl
-        } (Fingerprint: ${ev.fingerprint || 'none'})`,
-      );
+      const currentFp = ev.fingerprint || 'none';
+      const currentUrl = this.session.data.currentUrl;
+      const changed =
+        currentUrl !== this.lastProcessedUrl ||
+        (currentFp !== 'none' && currentFp !== this.lastProcessedFingerprint);
+
+      if (changed) {
+        scraper.log(
+          `[ScraperEngine] DOM changed on URL: ${currentUrl} (Fingerprint: ${currentFp})`,
+        );
+        this.lastProcessedFingerprint = currentFp;
+        this.lastProcessedUrl = currentUrl;
+      } else {
+        scraper.log(
+          `[ScraperEngine] DOM unchanged on URL: ${currentUrl} (Fingerprint: ${currentFp})`,
+        );
+      }
 
       if (ev.candidateLogs && ev.candidateLogs.length > 0) {
         scraper.log('[ScraperEngine] Candidate scan details:');
         ev.candidateLogs.forEach((l: any) => {
           scraper.log(
-            `  - Element <${l.tagName}> text="${l.text}" accepted=${
-              l.accepted
+            `  - Element <${l.tagName}> text="${l.text}" accepted=${l.accepted
             } score=${l.score || 0} reason: ${l.reason}`,
           );
         });
@@ -227,6 +705,29 @@ export class ScraperEngine {
         scraper.log(
           `[ScraperEngine] Discovered ${ev.candidates.length} actionable candidates.`,
         );
+      }
+
+      scraper.log(
+        `[ScraperEngine] Diagnostics [DOM_CHANGED]: state="${this.session.data.currentState}", isActionPending=${this.isActionPending}, activeCommandId=${this.activeCommandId}, candidatesCount=${ev.candidates?.length || 0}, changed=${changed}`,
+      );
+
+      // CRITICAL ARCHITECTURAL GUARANTEE 1 & 7:
+      // An observation scan MUST NEVER mutate state away from ACTION_RUNNING while an active action/click is pending!
+      if (this.isActionPending && this.activeCommandId) {
+        scraper.log(
+          `[ScraperEngine] Early return in DOM_CHANGED: Observation scan during active action (${this.activeCommandId}); preserving state ACTION_RUNNING.`,
+        );
+        return;
+      }
+
+      // An unchanged fingerprint must not cause a state-machine transition if state is already classified AND no actionable candidates exist.
+      // INVARIANT: If !isActionPending and candidates exist, engine MUST proceed to candidate evaluation!
+      const hasActionableCandidates = Boolean(ev.candidates && ev.candidates.length > 0);
+      if (!changed && !hasActionableCandidates && this.session.data.currentState !== 'INIT') {
+        scraper.log(
+          `[ScraperEngine] Early return in DOM_CHANGED: DOM unchanged on URL ${currentUrl} and no candidates discovered; suppressing redundant state transition.`,
+        );
+        return;
       }
 
       // Transition State Machine
@@ -321,11 +822,7 @@ export class ScraperEngine {
         console.warn(
           `[ScraperEngine] Retry attempt ${this.session.data.retryCount} for error: ${errEv.message}`,
         );
-        this.commandQueue.enqueue({
-          id: 'retry_scan',
-          type: 'GET_FINGERPRINT',
-          delayMs: 2000,
-        });
+        this.enqueueSingleFingerprintScan('retry_scan', 2000);
       } else {
         this.stopSession(errEv.message || 'Scraper failed');
       }
@@ -343,6 +840,10 @@ export class ScraperEngine {
     const scraper =
       require('../../scraper.service').ScraperService.getInstance();
 
+    scraper.log(
+      `[ScraperEngine] Diagnostics [processDecision]: state="${state}", isActionPending=${this.isActionPending}, activeCommandId=${this.activeCommandId}, webViewLoading=${this.webViewLoading}, strategy="${strategy.name}"`,
+    );
+
     if (state === 'MEDIATOR_WAITING_TIMER') {
       const details = eventDetails.details || '';
       const match = details.match(/(\d+)s/);
@@ -354,35 +855,133 @@ export class ScraperEngine {
         totalCountdownSeconds: 10,
       });
 
+      scraper.log(
+        '[ScraperEngine] State is MEDIATOR_WAITING_TIMER. Suppressing candidate clicks while countdown timer is running.',
+      );
+
+      if (this.isActionPending) {
+        this.finishAction('mediator_timer_started');
+      }
+
       // Periodically rescan timer DOM every 1s while waiting
-      this.commandQueue.enqueue({
-        id: 'timer_scan_' + Math.random().toString(36).substring(7),
-        type: 'GET_FINGERPRINT',
-        delayMs: 1000,
-      });
+      this.enqueueSingleFingerprintScan('timer_scan', 1000);
+
+      return;
     } else if (state === 'MEDIATOR_IDLE') {
-      // Periodically rescan DOM for dynamic updates or button reveals every 1.5s
-      this.commandQueue.enqueue({
-        id: 'idle_scan_' + Math.random().toString(36).substring(7),
-        type: 'GET_FINGERPRINT',
-        delayMs: 1500,
-      });
+      const currentFp = eventDetails.fingerprint || this.session.data.pageFingerprint || '';
+      const idleKey = `idle_${this.session.data.currentUrl}_${currentFp}`;
+      const idleCount = (this.fpLoopCount.get(idleKey) || 0) + 1;
+      this.fpLoopCount.set(idleKey, idleCount);
+
+      if (idleCount <= 3) {
+        scraper.log(
+          `[ScraperEngine] State is MEDIATOR_IDLE. Scheduling rescan (${idleCount}/3)...`,
+        );
+        this.enqueueSingleFingerprintScan('idle_scan', 1500);
+      } else {
+        scraper.log(
+          `[ScraperEngine] State MEDIATOR_IDLE unchanged after 3 scans on ${this.session.data.currentUrl} (fp: ${currentFp}). Suppressing further idle scans.`,
+        );
+      }
     } else if (state === 'MEDIATOR_READY') {
       scraper.emitResolutionProgress({
         state: 'RESOLVING_SOURCE',
         statusText: 'Preparing your download link…',
       });
+
+      if (this.isActionPending) {
+        scraper.log(
+          `[ScraperEngine] Early return in processDecision [MEDIATOR_READY]: Action pending (isActionPending=true, activeCmd=${this.activeCommandId}); suppressing candidate selection.`,
+        );
+        return;
+      }
+
+      if (this.webViewLoading) {
+        scraper.log(
+          '[ScraperEngine] Early return in processDecision [MEDIATOR_READY]: WebView loading (webViewLoading=true); suppressing candidate selection.',
+        );
+        return;
+      }
+
+      const fp =
+        eventDetails.fingerprint || this.session.data.pageFingerprint || '';
+      if (!fp || fp === 'none') {
+        scraper.log(
+          `[ScraperEngine] Early return in processDecision [MEDIATOR_READY]: Transient DOM state without fingerprint (Fingerprint: "${fp || 'none'}"); suppressing candidate selection.`,
+        );
+        return;
+      }
+
       const candidates = eventDetails.candidates || [];
-      const cmd = strategy.findPrimaryAction(this.session.data, candidates);
+
+      const normalizedUrl = this.clickHistory.normalizeUrl(
+        this.session.data.currentUrl,
+      );
+
+      const allowedCandidates = candidates.filter((c: any) =>
+        this.clickHistory.isClickAllowed(
+          this.session!,
+          c.label,
+          c.text,
+          this.session!.data.pageFingerprint,
+          c.tagName || 'a',
+          c.rect?.href || c.href || '',
+        ),
+      );
+
+      // Check if candidates exist but ALL were previously clicked
+      if (candidates.length > 0 && allowedCandidates.length === 0) {
+        const fpKey = `${normalizedUrl}|${fp}`;
+        const currentCount = (this.fpLoopCount.get(fpKey) || 0) + 1;
+        this.fpLoopCount.set(fpKey, currentCount);
+
+        if (currentCount <= 5) {
+          scraper.log(
+            `[ScraperEngine] Candidates on ${normalizedUrl} previously clicked. Waiting for DOM update/timer (attempt ${currentCount}/5)...`,
+          );
+          this.session.updateState('MEDIATOR_IDLE');
+          this.enqueueSingleFingerprintScan('idle_loop_wait', 1500);
+          return;
+        }
+
+        scraper.log(
+          `[ScraperEngine] ACTION_LOOP_DETECTED: All ${candidates.length} candidates on ${normalizedUrl} unchanged after 5 checks. Failing session.`,
+        );
+        this.session.addWarning(
+          `ACTION_LOOP_DETECTED: All candidates on ${normalizedUrl} have been previously clicked.`,
+        );
+        this.stopSession(
+          `ACTION_LOOP_DETECTED: All candidates on ${normalizedUrl} have been previously clicked.`,
+        );
+        return;
+      }
+
+      this.fpLoopCount.delete(`${normalizedUrl}|${fp}`);
+
+      scraper.log(
+        `[ScraperEngine] Invoking strategy "${strategy.name}.findPrimaryAction" with ${allowedCandidates.length} allowed candidates (out of ${candidates.length} discovered)...`,
+      );
+
+      const cmd = strategy.findPrimaryAction(
+        this.session.data,
+        allowedCandidates,
+      );
 
       if (cmd && cmd.selector) {
+        if (!cmd.id) {
+          cmd.id = 'cmd_' + Math.random().toString(36).substring(7);
+        }
         const candidateInfo = candidates.find(
           (c: any) => c.label === cmd.selector,
         );
         const text = candidateInfo ? candidateInfo.text : '';
+        const tagName = candidateInfo ? candidateInfo.tagName || 'a' : 'a';
+        const href = candidateInfo
+          ? candidateInfo.rect?.href || candidateInfo.href || ''
+          : '';
 
         scraper.log(
-          `[ScraperEngine] Strategy selected action candidate: text="${text}" selector="${cmd.selector}"`,
+          `[ScraperEngine] Strategy selected action candidate (commandId=${cmd.id}): text="${text}" selector="${cmd.selector}"`,
         );
 
         const allowed = this.clickHistory.isClickAllowed(
@@ -390,35 +989,51 @@ export class ScraperEngine {
           cmd.selector,
           text,
           this.session.data.pageFingerprint,
+          tagName,
+          href,
         );
 
         if (allowed) {
+          this.isActionPending = true;
+          this.activeCommandId = cmd.id;
+          this.session.updateState('ACTION_RUNNING');
+          this.startActionTransitionTimeout(
+            cmd.id || 'cmd_click',
+            text,
+            cmd.selector,
+            this.session.data.pageFingerprint || '',
+          );
           scraper.log(
-            '[ScraperEngine] Click allowed. Registering click in history and enqueuing CLICK command.',
+            `[ActionLifecycle] ACTION_CREATED commandId=${cmd.id} selector="${cmd.selector}" text="${text}"`,
+          );
+          scraper.log(
+            `[ActionLifecycle] CLICK_QUEUED commandId=${cmd.id} selector="${cmd.selector}"`,
+          );
+          scraper.log(
+            `[ScraperEngine] Click allowed. Setting isActionPending=true, state->ACTION_RUNNING, registering click in history, and enqueuing CLICK commandId=${cmd.id}.`,
           );
           this.clickHistory.registerClick(
             this.session,
             cmd.selector,
             text,
             this.session.data.pageFingerprint,
+            tagName,
+            href,
+          );
+          console.log(
+            `[ScraperEngine] Enqueue command (commandId=${cmd.id}): type=${cmd.type} selector=${cmd.selector}`,
           );
           this.commandQueue.enqueue(cmd);
-
-          // Schedule state rescan after click execution
-          this.commandQueue.enqueue({
-            id: 'post_click_scan_' + Math.random().toString(36).substring(7),
-            type: 'GET_FINGERPRINT',
-            delayMs: (cmd.delayMs || 500) + 1000,
-          });
         } else {
           scraper.log(
-            '[ScraperEngine] Click BLOCKED by ClickHistory rules. Changing state to MEDIATOR_IDLE.',
+            `[ScraperEngine] Selected candidate "${text}" BLOCKED by ClickHistory rules. Changing state to MEDIATOR_IDLE.`,
           );
+          this.finishAction('candidate_blocked');
           this.session.updateState('MEDIATOR_IDLE');
         }
       } else {
         scraper.log(
-          '[ScraperEngine] Strategy failed to pick a primary action from candidate list.',
+          `[ScraperEngine] Strategy selection result: NONE (strategy "${strategy.name}" failed to pick a primary action from candidate list).`,
         );
       }
     } else if (state === 'DOWNLOAD_SELECTION' || state === 'DOWNLOAD_READY') {
@@ -429,16 +1044,28 @@ export class ScraperEngine {
       // Strategy extraction
       let mirrors = strategy.extract(this.session.data, html, finalUrl);
 
-      // Generic fallback DOM mirror extraction if strategy returned null
-      if (!mirrors) {
+      // Generic fallback DOM mirror extraction if strategy returned null/empty
+      if (!mirrors || mirrors.length === 0) {
         mirrors = [];
-        const candidates = eventDetails.candidates || [];
-        // Scan for download/mirrors
-        for (const c of candidates) {
-          if (c.tagName === 'a') {
-            // In a real browser, target links might be direct or mirror pages
-            // We'll collect the candidates
+        try {
+          const u = new URL(finalUrl);
+          const linkParam =
+            u.searchParams.get('link') ||
+            u.searchParams.get('r') ||
+            u.searchParams.get('url');
+          if (linkParam && linkParam.startsWith('http')) {
+            mirrors.push({
+              label: 'Fast Download Mirror',
+              url: linkParam,
+            });
           }
+        } catch { }
+
+        if (mirrors.length === 0) {
+          mirrors.push({
+            label: 'Direct Download Mirror',
+            url: finalUrl,
+          });
         }
       }
 
@@ -465,18 +1092,33 @@ export class ScraperEngine {
       return false;
     }
 
+    const cmdId = command.id || 'unknown_cmd';
+    const scraper =
+      require('../../scraper.service').ScraperService.getInstance();
+
+    if (command.type === 'CLICK') {
+      this.dispatchedCommandId = cmdId;
+      scraper.log(
+        `[ActionLifecycle] CLICK_DISPATCHED commandId=${cmdId} selector="${command.selector || 'n/a'}"`,
+      );
+    }
+    console.log(
+      `[ScraperEngine] Dispatching command to WebView (commandId=${cmdId}): type=${command.type} selector=${command.selector || 'n/a'
+      }`,
+    );
+
     const script = `
       (function() {
         if (window.__SCRAPER_API__) {
           return window.__SCRAPER_API__.executeCommand(${JSON.stringify(
-            command,
-          )});
+      command,
+    )});
         }
         return false;
       })();
     `;
 
-    this.injectJS(script);
+    this.injectJS(script, cmdId);
     return true;
   }
 }

@@ -3,15 +3,174 @@ import {ClickRecord} from '../models/Session';
 
 export class ClickHistory {
   private readonly cooldownMs = 3000; // 3s cooldown between identical clicks
+  private sessionClickedActions: Set<string> = new Set();
+  private lastTimedOutAction: {
+    selector: string;
+    text: string;
+    fingerprint: string;
+    timestamp: number;
+  } | null = null;
+
+  public normalizeUrl(rawUrl: string): string {
+    if (!rawUrl) return '';
+    try {
+      const url = new URL(rawUrl);
+      url.hash = '';
+
+      // Strip volatile tracking/ad query params while preserving link/r/url parameters
+      const volatileParams = [
+        'utm_source',
+        'utm_medium',
+        'utm_campaign',
+        'utm_term',
+        'utm_content',
+        'scrwidth',
+        'scrheight',
+        'tz',
+        'ship',
+        'sub3',
+        'res',
+        'dev',
+        'ifid',
+        'ibid',
+        'uidm',
+      ];
+
+      for (const param of Array.from(url.searchParams.keys())) {
+        if (volatileParams.includes(param.toLowerCase())) {
+          url.searchParams.delete(param);
+        }
+      }
+
+      return url.toString();
+    } catch {
+      return rawUrl.split('#')[0];
+    }
+  }
+
+  private normalizeText(text: string): string {
+    return text.trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  public getActionKey(
+    url: string,
+    text: string,
+    tagName: string,
+    href = '',
+  ): string {
+    const normalizedUrl = this.normalizeUrl(url);
+    const normalizedText = this.normalizeText(text);
+    const normalizedHref = href ? this.normalizeUrl(href) : '';
+    return [
+      normalizedUrl,
+      (tagName || 'a').toLowerCase(),
+      normalizedText,
+      normalizedHref,
+    ].join('|');
+  }
+
+  public clearSessionHistory(): void {
+    this.sessionClickedActions.clear();
+    this.lastTimedOutAction = null;
+    console.log('[ClickHistory] Session action history cleared for new session.');
+  }
+
+  public registerTimedOutAction(
+    selector: string,
+    text: string,
+    fingerprint: string,
+  ): void {
+    this.lastTimedOutAction = {
+      selector,
+      text,
+      fingerprint,
+      timestamp: Date.now(),
+    };
+  }
+
+  public clearTimedOutAction(): void {
+    this.lastTimedOutAction = null;
+  }
+
+  public rollbackClick(
+    session: BrowserSession,
+    selector: string,
+    text: string,
+    tagName = 'a',
+    href = '',
+  ): void {
+    const actionKey = this.getActionKey(
+      session.data.currentUrl,
+      text,
+      tagName,
+      href,
+    );
+    this.sessionClickedActions.delete(actionKey);
+    session.removeLastClickRecord(selector);
+  }
 
   public isClickAllowed(
     session: BrowserSession,
     selector: string,
     text: string,
     fingerprint: string,
+    tagName = 'a',
+    href = '',
   ): boolean {
     const history = session.data.clickHistory;
     const now = Date.now();
+    const actionKey = this.getActionKey(
+      session.data.currentUrl,
+      text,
+      tagName,
+      href,
+    );
+
+    // Check if action was already clicked in this download session
+    if (this.sessionClickedActions.has(actionKey)) {
+      const lastClickOnKey = history
+        .slice()
+        .reverse()
+        .find(c => {
+          const k = this.getActionKey(
+            c.url,
+            c.text,
+            c.tagName || 'a',
+            c.href || '',
+          );
+          return k === actionKey;
+        });
+
+      const hasNavigated =
+        lastClickOnKey &&
+        session.data.navigationCount > (lastClickOnKey.navigationCount || 0);
+
+      if (!hasNavigated) {
+        const scraper =
+          require('../../scraper.service').ScraperService.getInstance();
+        scraper.log(
+          `[ClickHistory] ACTION_SKIPPED: Previously clicked action "${actionKey}" on ${session.data.currentUrl} without navigation transition — blocking to prevent loop.`,
+        );
+        session.addWarning(
+          `ACTION_SKIPPED: Disallowed repeat click of "${text}" on ${session.data.currentUrl}`,
+        );
+        return false;
+      }
+    }
+
+    // Check if action timed out on the exact same fingerprint
+    if (this.lastTimedOutAction) {
+      const isSameFp = this.lastTimedOutAction.fingerprint === fingerprint;
+      const isSameSel =
+        this.lastTimedOutAction.selector === selector ||
+        (this.lastTimedOutAction.text === text && text.length > 0);
+      if (isSameFp && isSameSel) {
+        session.addWarning(
+          `Timed-out action protection: Disallowed immediate re-click of timed-out button "${text}" on unchanged fingerprint "${fingerprint}"`,
+        );
+        return false;
+      }
+    }
 
     // Check if exact same button was clicked recently on the SAME fingerprint
     const recentClick = history.find(click => {
@@ -48,8 +207,22 @@ export class ClickHistory {
     selector: string,
     text: string,
     fingerprint: string,
+    tagName = 'a',
+    href = '',
     xpath = '',
   ): void {
+    const actionKey = this.getActionKey(
+      session.data.currentUrl,
+      text,
+      tagName,
+      href,
+    );
+    this.sessionClickedActions.add(actionKey);
+
+    const scraper =
+      require('../../scraper.service').ScraperService.getInstance();
+    scraper.log(`[ScraperEngine] ACTION_RECORDED: ${actionKey}`);
+
     const record: Omit<ClickRecord, 'clickCount'> = {
       url: session.data.currentUrl,
       xpath,
@@ -58,6 +231,9 @@ export class ClickHistory {
       fingerprint,
       timestamp: Date.now(),
       stateBeforeClick: session.data.currentState,
+      navigationCount: session.data.navigationCount,
+      tagName,
+      href,
     };
     session.addClickRecord(record);
   }

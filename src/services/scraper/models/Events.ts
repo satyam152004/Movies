@@ -1,6 +1,7 @@
 export type BrowserEventType =
   | 'PAGE_LOADED'
   | 'DOM_CHANGED'
+  | 'DOM_MUTATED'
   | 'URL_CHANGED'
   | 'NETWORK_IDLE'
   | 'NETWORK_BUSY'
@@ -20,6 +21,10 @@ export type BrowserEventType =
   | 'HISTORY_CHANGE'
   | 'FORM_SUBMIT_ATTEMPT'
   | 'LOG'
+  | 'WEBVIEW_LOAD_START'
+  | 'WEBVIEW_LOAD_END'
+  | 'WEBVIEW_NAVIGATION'
+  | 'WEBVIEW_ERROR'
   | 'SUCCESS';
 
 export interface BaseEvent {
@@ -34,14 +39,19 @@ export interface NavigationEvent extends BaseEvent {
     | 'HANDSHAKE_REQUEST'
     | 'URL_CHANGED'
     | 'REDIRECT_ATTEMPT'
-    | 'HISTORY_CHANGE';
+    | 'HISTORY_CHANGE'
+    | 'WEBVIEW_LOAD_START'
+    | 'WEBVIEW_LOAD_END'
+    | 'WEBVIEW_NAVIGATION';
   method?: string;
   title?: string;
+  loading?: boolean;
 }
 
 export interface MutationEvent extends BaseEvent {
   type:
     | 'DOM_CHANGED'
+    | 'DOM_MUTATED'
     | 'BUTTON_FOUND'
     | 'BUTTON_ENABLED'
     | 'BUTTON_DISABLED'
@@ -68,7 +78,7 @@ export interface DownloadEvent extends BaseEvent {
 }
 
 export interface ErrorEvent extends BaseEvent {
-  type: 'ERROR' | 'TIMEOUT';
+  type: 'ERROR' | 'TIMEOUT' | 'WEBVIEW_ERROR';
   message: string;
 }
 

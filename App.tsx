@@ -223,8 +223,8 @@ function App(): React.JSX.Element {
         // Safe check to seed environment TMDB API key override at runtime
         const processEnv = process.env as any;
         const envKey = processEnv.TMDB_API_KEY || processEnv.REACT_APP_TMDB_API_KEY || TMDB_API_KEY;
-        console.info(`[Config Debug] process.env.TMDB_API_KEY: "${processEnv.TMDB_API_KEY || 'undefined'}"`);
-        console.info(`[Config Debug] Imported TMDB_API_KEY from @env: "${TMDB_API_KEY || 'undefined'}"`);
+        console.info(`[Config Debug] process.env.TMDB_API_KEY: "${processEnv.TMDB_API_KEY ? '******' : 'undefined'}"`);
+        console.info(`[Config Debug] Imported TMDB_API_KEY from @env: "${TMDB_API_KEY ? '******' : 'undefined'}"`);
         if (envKey && envKey.trim().length > 0) {
           await AsyncStorage.setItem('@tmdb_api_key_override', envKey.trim());
           console.info('[Config] TMDb configuration override key written.');

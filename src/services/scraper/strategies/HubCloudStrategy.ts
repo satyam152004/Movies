@@ -31,12 +31,15 @@ export class HubCloudStrategy implements BaseStrategy {
       html.includes('pixeldrain') ||
       html.includes('mega.nz') ||
       html.includes('cloudflarestorage.com') ||
-      html.includes('drive.google.com');
+      html.includes('drive.google.com') ||
+      session.currentUrl.includes('link=http') ||
+      html.includes('link=http');
 
     if (
       lowerTitle.includes('hubcloud') ||
       lowerTitle.includes('download') ||
-      lowerBody.includes('hubcloud')
+      lowerBody.includes('hubcloud') ||
+      session.currentUrl.includes('hubcdn')
     ) {
       if (hasDownloadLinks) {
         return {

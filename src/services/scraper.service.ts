@@ -211,7 +211,7 @@ export class ScraperService {
           ) {
             reject(error);
           } else {
-            this.log(`Scraper session failed: ${error}`, 'error');
+            this.log(`Scraper session ended: ${error}`, 'warn');
             reject(new Error(error));
           }
         } else if (result) {
@@ -411,6 +411,8 @@ export class ScraperService {
     // 1. Check known storage hosts which always serve direct downloads
     if (
       lowerUrl.includes('cloudflarestorage.com') ||
+      lowerUrl.includes('.r2.dev') ||
+      lowerUrl.includes('r2.dev') ||
       lowerUrl.includes('backblazeb2.com') ||
       lowerUrl.includes('storage.googleapis.com') ||
       lowerUrl.includes('s3.amazonaws.com') ||
@@ -656,7 +658,7 @@ export class ScraperService {
     if (mirrors.length === 0 && !shouldRunDynamic) {
       this.log(
         'No mirror links found on static HTML. Retrying with full browser WebView engine...',
-        'warn',
+        'info',
       );
       this.emitResolutionProgress({
         state: 'RESOLVING_SOURCE',
@@ -689,7 +691,7 @@ export class ScraperService {
             url,
           );
         }
-        this.log(`WebView fallback failed: ${err.message}`, 'error');
+        this.log(`WebView fallback failed: ${err.message}`, 'warn');
       }
     }
 
@@ -839,7 +841,7 @@ export class ScraperService {
         }
         this.log(
           `WebView fallback direct parse failed: ${err.message}`,
-          'error',
+          'warn',
         );
       }
     }
@@ -991,7 +993,7 @@ export class ScraperService {
             url,
           );
         }
-        this.log(`WebView host fallback failed: ${err.message}`, 'error');
+        this.log(`WebView host fallback failed: ${err.message}`, 'warn');
       }
     }
 

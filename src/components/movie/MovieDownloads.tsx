@@ -278,51 +278,62 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                     )}
                   </View>
                   <View style={styles.stepTextContainer}>
-                    <Text
-                      style={[
-                        styles.stepText,
-                        currentStep === 1 && styles.activeStepText,
-                        currentStep > 1 && styles.completedStepText,
-                      ]}>
-                      Resolving source
-                    </Text>
-                    {currentStep === 1 && (
-                      <Text style={styles.stepSubText}>
-                        {resolutionStatusText || 'Preparing your download link...'}
+                    <View style={styles.stepHeaderRow}>
+                      <Text
+                        style={[
+                          styles.stepText,
+                          currentStep === 1 && styles.activeStepText,
+                          currentStep > 1 && styles.completedStepText,
+                        ]}>
+                        Resolving source
                       </Text>
+                      {currentStep === 1 &&
+                        countdownSeconds !== undefined &&
+                        countdownSeconds !== null &&
+                        countdownSeconds > 0 && (
+                          <View style={styles.inlineTimerBadge}>
+                            <Icon name="time-outline" size={11} color="#A78BFA" />
+                            <Text style={styles.inlineTimerText}>
+                              {countdownSeconds}s
+                            </Text>
+                          </View>
+                        )}
+                    </View>
+
+                    {currentStep === 1 && (
+                      <View style={{marginTop: 2}}>
+                        <Text style={styles.stepSubText}>
+                          {resolutionStatusText
+                            ? resolutionStatusText.replace(/\s*•\s*\d+s$/, '')
+                            : 'Preparing your download link...'}
+                        </Text>
+                        {countdownSeconds !== undefined &&
+                          countdownSeconds !== null &&
+                          countdownSeconds > 0 && (
+                            <View style={styles.microProgressTrack}>
+                              <View
+                                style={[
+                                  styles.microProgressFill,
+                                  {
+                                    width: `${Math.min(
+                                      100,
+                                      Math.max(
+                                        10,
+                                        (((totalCountdownSeconds || 10) -
+                                          countdownSeconds) /
+                                          (totalCountdownSeconds || 10)) *
+                                          100,
+                                      ),
+                                    )}%`,
+                                  },
+                                ]}
+                              />
+                            </View>
+                          )}
+                      </View>
                     )}
                   </View>
                 </View>
-
-                {/* Countdown progress bar when timer is active */}
-                {countdownSeconds !== undefined &&
-                  countdownSeconds !== null &&
-                  countdownSeconds > 0 && (
-                    <View style={styles.countdownBox}>
-                      <Text style={styles.countdownLabel}>
-                        Link is being generated • {countdownSeconds}s
-                      </Text>
-                      <View style={styles.progressTrack}>
-                        <View
-                          style={[
-                            styles.progressFill,
-                            {
-                              width: `${Math.min(
-                                100,
-                                Math.max(
-                                  10,
-                                  (((totalCountdownSeconds || 10) -
-                                    countdownSeconds) /
-                                    (totalCountdownSeconds || 10)) *
-                                    100,
-                                ),
-                              )}%`,
-                            },
-                          ]}
-                        />
-                      </View>
-                    </View>
-                  )}
 
                 <View
                   style={[
@@ -386,39 +397,7 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                 </View>
 
                 {/* Error Banner section if resolution fails */}
-                {error && (
-                  <View style={styles.errorContainer}>
-                    <View style={styles.errorHeader}>
-                      <View style={styles.errorTitleRow}>
-                        <Icon
-                          name="alert-circle"
-                          size={18}
-                          color={movieTheme.colors.danger}
-                        />
-                        <Text style={styles.errorTitle}>
-                          Download unavailable
-                        </Text>
-                      </View>
-                      {onClearError && (
-                        <TouchableOpacity
-                          onPress={onClearError}
-                          style={styles.errorCloseBtn}>
-                          <Icon
-                            name="close"
-                            size={18}
-                            color={movieTheme.colors.secondary}
-                          />
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                    <Text style={styles.errorMessage}>{error}</Text>
-                    {onRetry && (
-                      <TouchableOpacity onPress={onRetry} style={styles.retryBtn}>
-                        <Text style={styles.retryText}>Retry</Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                )}
+                {/* Error card suppressed per user design request */}
 
                 {/* Sample / Preview section */}
                 {sampleLinks.length > 0 && (
@@ -809,6 +788,41 @@ const styles = StyleSheet.create({
   stepTextContainer: {
     flex: 1,
   },
+  stepHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  inlineTimerBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.3)',
+  },
+  inlineTimerText: {
+    ...typography.tokens.caption,
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#A78BFA',
+  },
+  microProgressTrack: {
+    height: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginTop: 6,
+    maxWidth: 160,
+  },
+  microProgressFill: {
+    height: '100%',
+    backgroundColor: '#8A5CF5',
+    borderRadius: 2,
+  },
   stepSubText: {
     ...typography.tokens.caption,
     fontSize: 11,
@@ -823,34 +837,6 @@ const styles = StyleSheet.create({
   },
   stepLineActive: {
     backgroundColor: movieTheme.colors.success,
-  },
-  countdownBox: {
-    marginLeft: 36,
-    marginRight: 10,
-    marginVertical: 8,
-    padding: 10,
-    backgroundColor: 'rgba(139, 92, 246, 0.08)',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.2)',
-  },
-  countdownLabel: {
-    ...typography.tokens.caption,
-    fontSize: 12,
-    fontWeight: movieTheme.typography.weights.medium,
-    color: movieTheme.colors.primary,
-    marginBottom: 6,
-  },
-  progressTrack: {
-    height: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: movieTheme.colors.primary,
-    borderRadius: 3,
   },
   pleaseWaitText: {
     ...typography.tokens.caption,

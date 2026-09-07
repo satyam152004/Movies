@@ -78,6 +78,17 @@ export class BrowserSession {
     this.session.clickHistory.push(fullRecord);
   }
 
+  public removeLastClickRecord(selector: string): void {
+    const idx = this.session.clickHistory
+      .slice()
+      .reverse()
+      .findIndex(c => c.selector === selector);
+    if (idx !== -1) {
+      const realIdx = this.session.clickHistory.length - 1 - idx;
+      this.session.clickHistory.splice(realIdx, 1);
+    }
+  }
+
   public setFingerprint(fingerprint: string): void {
     this.session.pageFingerprint = fingerprint;
     if (

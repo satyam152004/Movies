@@ -14,6 +14,7 @@ export class InventoryIdeaStrategy implements BaseStrategy {
       lower.includes('inventoryidea') ||
       lower.includes('gadgetsweb') ||
       lower.includes('homelane') ||
+      lower.includes('greenmountmotors') ||
       lower.includes('mediator')
     );
   }
@@ -39,31 +40,33 @@ export class InventoryIdeaStrategy implements BaseStrategy {
     // InventoryIdea is a multi-step mediator page with countdowns
     if (
       lowerBody.includes('inventoryidea.com') ||
-      lowerBody.includes('mediator page') ||
+      lowerBody.includes('mediator') ||
       lowerBody.includes('click on continue') ||
       lowerBody.includes('click to continue') ||
       lowerBody.includes('gadgetsweb') ||
-      lowerBody.includes('homelane')
+      lowerBody.includes('homelan') ||
+      lowerBody.includes('greenmount')
     ) {
       const timerMatch =
-        bodyText.match(/\b(\d+)\s*(?:s|sec|second|seconds)\b/i) ||
-        bodyText.match(/wait\s*(\d+)/i) ||
-        bodyText.match(/timer:\s*(\d+)/i);
+        bodyText.match(
+          /\b([1-9]\d?)\s*(?:s|sec|second|seconds)\s*(?:remaining|left|wait)?\b/i,
+        ) ||
+        bodyText.match(/please\s*wait\s*([1-9]\d?)/i) ||
+        bodyText.match(/timer:\s*([1-9]\d?)/i) ||
+        bodyText.match(/wait\s*([1-9]\d?)/i);
 
       const seconds = timerMatch ? parseInt(timerMatch[1], 10) : null;
-      if (seconds !== null && seconds > 0) {
+      if (
+        seconds !== null &&
+        seconds > 0 &&
+        seconds <= 60 &&
+        /please wait|generating|timer|wait/i.test(bodyText) &&
+        !/get\s*links?/i.test(bodyText)
+      ) {
         return {
           type: 'MEDIATOR_WAITING_TIMER',
           confidence: 0.95,
           details: `InventoryIdea countdown timer: ${seconds}s remaining`,
-        };
-      }
-
-      if (/please wait|generating|timer/i.test(bodyText) && !/get links|click to continue/i.test(bodyText)) {
-        return {
-          type: 'MEDIATOR_WAITING_TIMER',
-          confidence: 0.95,
-          details: 'InventoryIdea countdown timer running',
         };
       }
 
@@ -81,11 +84,11 @@ export class InventoryIdeaStrategy implements BaseStrategy {
     session: BrowserSession,
     candidates: any[],
   ): ScraperCommand | null {
-    // InventoryIdea buttons: "CLICK TO CONTINUE", "GET LINKS", "Click To Continue", "Get Links"
+    // InventoryIdea buttons: "GET LINKS", "Get Link", "Get Links", "CLICK TO CONTINUE", "Click To Continue"
     const priorities = [
-      {regex: /click to continue/i, score: 100},
-      {regex: /get links/i, score: 90},
-      {regex: /continue/i, score: 80},
+      {regex: /get\s*links?/i, score: 110},
+      {regex: /click\s*(?:on|to)?\s*continue/i, score: 100},
+      {regex: /continue|proceed/i, score: 80},
     ];
 
     const scoredCandidates = candidates.map(c => {
@@ -101,7 +104,7 @@ export class InventoryIdeaStrategy implements BaseStrategy {
     scoredCandidates.sort((a, b) => b.finalScore - a.finalScore);
     const best = scoredCandidates[0];
 
-    if (best && best.finalScore > 30) {
+    if (best && best.finalScore >= 20) {
       return {
         id: Math.random().toString(36).substring(7),
         type: 'CLICK',

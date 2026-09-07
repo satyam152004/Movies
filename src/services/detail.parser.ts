@@ -276,7 +276,11 @@ export function parseDownloadPage(
         href.includes('drive.google.com') ||
         href.includes('mega.nz') ||
         href.includes('pixeldrain.com') ||
-        /download|server|gdrive|direct|hubcloud|mega|pixeldrain|drive|gdtot/i.test(
+        href.includes('gadgetsweb') ||
+        href.includes('greenmountmotors') ||
+        href.includes('homelane') ||
+        href.includes('cloudflarestorage') ||
+        /download|server|gdrive|direct|hubcloud|mega|pixeldrain|drive|gdtot|get link|fast|speed|mirror|file/i.test(
           text,
         )) &&
       !isPromo;
