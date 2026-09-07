@@ -29,12 +29,13 @@ interface DownloadTaskWithDetails {
 
 interface DownloadCardProps {
   task: DownloadTaskWithDetails;
-  onPause: () => void;
-  onResume: () => void;
-  onCancel: () => void;
-  onRemove: () => void;
-  onToggleLogs: () => void;
-  isLogsExpanded: boolean;
+  onPause?: () => void;
+  onResume?: () => void;
+  onCancel?: () => void;
+  onRemove?: () => void;
+  onToggleLogs?: () => void;
+  isLogsExpanded?: boolean;
+  onPlay?: () => void;
 }
 
 export const DownloadCard: React.FC<DownloadCardProps> = ({
@@ -45,6 +46,7 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
   onRemove,
   onToggleLogs,
   isLogsExpanded,
+  onPlay,
 }) => {
   const getStatusLabel = () => {
     switch (task.status) {
@@ -290,6 +292,7 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
               {task.status === 'completed' && (
                 <>
                   <TouchableOpacity
+                    onPress={onPlay}
                     style={[
                       styles.circleButton,
                       {borderColor: `${colors.success}40`},

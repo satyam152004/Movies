@@ -776,7 +776,14 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         visible={fullImageUrl !== null}
         transparent
         animationType="fade"
+        statusBarTranslucent={true}
         onRequestClose={() => setFullImageUrl(null)}>
+        <StatusBar
+          barStyle="light-content"
+          backgroundColor="rgba(0, 0, 0, 0.9)"
+          translucent={true}
+          animated={true}
+        />
         <TouchableOpacity
           style={styles.imageModalContainer}
           activeOpacity={1}
@@ -800,7 +807,14 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
       <Modal
         visible={interactiveUrl !== null}
         animationType="slide"
+        statusBarTranslucent={true}
         onRequestClose={handleClose}>
+        <StatusBar
+          barStyle="light-content"
+          backgroundColor="#101217"
+          translucent={true}
+          animated={true}
+        />
         <SafeAreaView style={styles.modalContainer}>
           <View style={styles.browserHeader}>
             <TouchableOpacity

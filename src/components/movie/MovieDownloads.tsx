@@ -185,8 +185,15 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
       transparent
       visible={visible}
       animationType="fade"
+      statusBarTranslucent={true}
       onRequestClose={onClose}>
-      <SafeAreaView style={styles.overlay}>
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor="rgba(0, 0, 0, 0.8)"
+        translucent={true}
+        animated={true}
+      />
+      <View style={styles.overlay}>
         <TouchableWithoutFeedback
           onPress={isAnyResolving ? undefined : onClose}>
           <View style={styles.backdrop} />
@@ -539,7 +546,7 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
             </View>
           )}
         </Animated.View>
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 };

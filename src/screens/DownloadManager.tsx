@@ -73,14 +73,19 @@ const DownloadedMovieCard: React.FC<DownloadedMovieCardProps> = ({
 
         {/* Middle: Info Content */}
         <View style={styles.infoContainer}>
-          <Text style={styles.cardTitle} numberOfLines={1}>
-            {task.movieTitle}
-          </Text>
+          <View style={styles.completedTitleRow}>
+            <Text style={styles.cardTitle} numberOfLines={1}>
+              {task.movieTitle}
+            </Text>
+            <View style={styles.completedStatusBadge}>
+              <Text style={styles.completedStatusText}>Completed</Text>
+            </View>
+          </View>
           <Text style={styles.cardSubtitle} numberOfLines={1}>
-            {task.resolution} • {task.fileSize}
+            {task.resolution || 'HD'} • {task.fileSize || 'Unknown Size'}
           </Text>
           <Text style={styles.cardDetails}>
-            Offline Library • {task.year || '2024'}
+            Offline Library • {task.year || '2026'}
           </Text>
         </View>
       </TouchableOpacity>
@@ -90,8 +95,9 @@ const DownloadedMovieCard: React.FC<DownloadedMovieCardProps> = ({
         <TouchableOpacity
           onPress={onPress}
           style={styles.playButton}
-          activeOpacity={0.7}>
-          <Icon name="play-circle-outline" size={30} color="#00F5FF" />
+          activeOpacity={0.7}
+          accessibilityLabel="Play downloaded video">
+          <Icon name="play-circle" size={32} color={colors.primary} />
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -529,9 +535,9 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
             'Download movies and shows to watch them offline.',
           )}
           renderItem={({item}) => (
-            <DownloadedMovieCard
+            <DownloadCard
               task={item}
-              onPress={() => handlePlayOffline(item)}
+              onPlay={() => handlePlayOffline(item)}
               onRemove={() => handleRemove(item.id)}
             />
           )}
@@ -553,9 +559,9 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
               : null
           }
           renderItem={({item}) => (
-            <DownloadedMovieCard
+            <DownloadCard
               task={item}
-              onPress={() => handlePlayOffline(item)}
+              onPlay={() => handlePlayOffline(item)}
               onRemove={() => handleRemove(item.id)}
             />
           )}
@@ -799,8 +805,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   thumbnailContainer: {
-    width: 100,
-    height: 60,
+    width: 76,
+    height: 114,
     borderRadius: 10,
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
     overflow: 'hidden',
@@ -828,11 +834,30 @@ const styles = StyleSheet.create({
     marginLeft: 12,
     justifyContent: 'center',
   },
+  completedTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  completedStatusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    marginLeft: 6,
+  },
+  completedStatusText: {
+    ...typography.tokens.label,
+    fontSize: 10,
+    fontWeight: typography.weights.bold,
+    color: colors.success,
+  },
   cardTitle: {
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: typography.weights.bold,
-    marginBottom: 4,
+    flex: 1,
   },
   cardSubtitle: {
     ...typography.tokens.caption,

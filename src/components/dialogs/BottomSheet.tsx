@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Modal,
+  StatusBar,
   View,
   Text,
   StyleSheet,
@@ -27,7 +28,14 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       visible={visible}
       transparent
       animationType="slide"
+      statusBarTranslucent={true}
       onRequestClose={onClose}>
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor="rgba(0, 0, 0, 0.8)"
+        translucent={true}
+        animated={true}
+      />
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
