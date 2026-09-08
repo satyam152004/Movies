@@ -13,10 +13,15 @@ import {
   StatusBar,
   Platform,
   Share,
+  FlatList,
+  Dimensions,
+  Image,
 } from 'react-native';
 import {WebView} from 'react-native-webview';
 import Icon from 'react-native-vector-icons/Ionicons';
 import {CacheStorage} from '../services/storage/cache.storage';
+
+const {width: SCREEN_WIDTH} = Dimensions.get('window');
 
 import {movieTheme} from '../components/movie/theme';
 import {MovieHero} from '../components/movie/MovieHero';
@@ -36,13 +41,14 @@ import {BackButton} from '../components/navigation/BackButton';
 import {typography} from '../theme';
 
 interface MovieDetailsScreenProps {
-  movie: MovieDetail;
+  movie: MovieDetail & { loadError?: string };
   onBack: () => void;
   onStartDownload: (title: string, size: string, url: string) => void;
   isWatchlisted?: boolean;
   onToggleWatchlist?: () => void;
   isLoading?: boolean;
   onSelectItem?: (item: CatalogItem) => void;
+  onRetryLoad?: () => void;
   childBackHandlerRef?: React.MutableRefObject<(() => boolean) | null>;
 }
 
@@ -54,6 +60,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   onToggleWatchlist,
   isLoading = false,
   onSelectItem,
+  onRetryLoad,
   childBackHandlerRef,
 }) => {
   // Scraper State Preservation & Downloads Visibility
@@ -93,7 +100,8 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   const [isBrowserLoading, setIsBrowserLoading] = useState<boolean>(false);
   const [preservedSize, setPreservedSize] = useState<string>('Unknown Size');
 
-  const [fullImageUrl, setFullImageUrl] = useState<string | null>(null);
+  const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
+  const galleryFlatListRef = useRef<FlatList>(null);
   const [allCatalogItems, setAllCatalogItems] = useState<CatalogItem[]>([]);
   const [renderRecommendations, setRenderRecommendations] = useState(false);
 
@@ -199,9 +207,9 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           return true;
         }
 
-        // B. Image zoom modal
-        if (fullImageUrl !== null) {
-          setFullImageUrl(null);
+        // B. Image gallery slider modal
+        if (galleryIndex !== null) {
+          setGalleryIndex(null);
           return true;
         }
 
@@ -223,7 +231,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   }, [
     childBackHandlerRef,
     interactiveUrl,
-    fullImageUrl,
+    galleryIndex,
     isDownloadsVisible,
     handleClose,
   ]);
@@ -658,10 +666,33 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         {/* Parallax Hero Banner */}
         <MovieHero movie={movie} scrollY={scrollY} />
 
+        {/* Inline Load Error Banner */}
+        {Boolean(movie.loadError) && (
+          <View style={styles.loadErrorCard}>
+            <Icon name="cloud-offline-outline" size={24} color="#f59e0b" />
+            <View style={styles.flexOne}>
+              <Text style={styles.loadErrorTitle}>Could not load full details</Text>
+              <Text style={styles.loadErrorSub}>{movie.loadError}</Text>
+            </View>
+            {onRetryLoad && (
+              <TouchableOpacity
+                style={styles.retryBtn}
+                onPress={onRetryLoad}
+                activeOpacity={0.8}>
+                <Text style={styles.retryBtnText}>Retry</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
         {/* Info & Expandable story */}
         <MovieInfo
           movie={movie}
-          onPosterPress={() => setFullImageUrl(movie.imageUrl || null)}
+          onPosterPress={() => {
+            if (movie.screenshots && movie.screenshots.length > 0) {
+              setGalleryIndex(0);
+            }
+          }}
         />
 
         {/* Pressable scale action buttons */}
@@ -688,7 +719,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         {/* Screenshots Gallery */}
         <MovieGallery
           screenshots={movie.screenshots}
-          onScreenshotPress={url => setFullImageUrl(url)}
+          onScreenshotPress={index => setGalleryIndex(index)}
         />
 
         {/* Bottom Sheet Download Selector Modal */}
@@ -771,36 +802,107 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         </View>
       </View>
 
-      {/* Full Image Preview Zoom Modal */}
+      {/* Professional Full-Screen Image Gallery / Slider Modal */}
       <Modal
-        visible={fullImageUrl !== null}
+        visible={galleryIndex !== null}
         transparent
         animationType="fade"
         statusBarTranslucent={true}
-        onRequestClose={() => setFullImageUrl(null)}>
+        onRequestClose={() => setGalleryIndex(null)}>
         <StatusBar
           barStyle="light-content"
-          backgroundColor="rgba(0, 0, 0, 0.9)"
+          backgroundColor="rgba(0, 0, 0, 0.95)"
           translucent={true}
           animated={true}
         />
-        <TouchableOpacity
-          style={styles.imageModalContainer}
-          activeOpacity={1}
-          onPress={() => setFullImageUrl(null)}>
-          {fullImageUrl ? (
-            <Animated.Image
-              source={{uri: fullImageUrl}}
-              style={styles.fullImage}
-              resizeMode="contain"
+        <View style={styles.galleryModalContainer}>
+          {/* Header Bar */}
+          <View style={styles.galleryHeader}>
+            <View style={styles.galleryCounterBadge}>
+              <Text style={styles.galleryCounterText}>
+                {galleryIndex !== null && movie.screenshots
+                  ? `${galleryIndex + 1} / ${movie.screenshots.length}`
+                  : ''}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.galleryCloseBtn}
+              onPress={() => setGalleryIndex(null)}
+              activeOpacity={0.7}
+              accessibilityLabel="Close gallery preview">
+              <Icon name="close" size={24} color="#FFFFFF" />
+            </TouchableOpacity>
+          </View>
+
+          {/* Full Screen Image Slider */}
+          {galleryIndex !== null && movie.screenshots && (
+            <FlatList
+              ref={galleryFlatListRef}
+              data={movie.screenshots}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              keyExtractor={(_, idx) => `screenshot-${idx}`}
+              initialScrollIndex={galleryIndex}
+              getItemLayout={(_, idx) => ({
+                length: SCREEN_WIDTH,
+                offset: SCREEN_WIDTH * idx,
+                index: idx,
+              })}
+              onMomentumScrollEnd={e => {
+                const newIndex = Math.round(
+                  e.nativeEvent.contentOffset.x / SCREEN_WIDTH,
+                );
+                setGalleryIndex(newIndex);
+              }}
+              renderItem={({item}) => (
+                <View style={styles.gallerySlide}>
+                  <Image
+                    source={{uri: item}}
+                    style={styles.galleryImage}
+                    resizeMode="contain"
+                  />
+                </View>
+              )}
             />
-          ) : null}
-          <TouchableOpacity
-            style={styles.imageCloseBtn}
-            onPress={() => setFullImageUrl(null)}>
-            <Icon name="close" size={24} color="#FFFFFF" />
-          </TouchableOpacity>
-        </TouchableOpacity>
+          )}
+
+          {/* Left Nav Arrow */}
+          {galleryIndex !== null && galleryIndex > 0 && (
+            <TouchableOpacity
+              style={[styles.galleryNavBtn, styles.galleryNavLeft]}
+              onPress={() => {
+                const prevIndex = galleryIndex - 1;
+                setGalleryIndex(prevIndex);
+                galleryFlatListRef.current?.scrollToIndex({
+                  index: prevIndex,
+                  animated: true,
+                });
+              }}
+              activeOpacity={0.7}>
+              <Icon name="chevron-back" size={24} color="#FFFFFF" />
+            </TouchableOpacity>
+          )}
+
+          {/* Right Nav Arrow */}
+          {galleryIndex !== null &&
+            movie.screenshots &&
+            galleryIndex < movie.screenshots.length - 1 && (
+              <TouchableOpacity
+                style={[styles.galleryNavBtn, styles.galleryNavRight]}
+                onPress={() => {
+                  const nextIndex = galleryIndex + 1;
+                  setGalleryIndex(nextIndex);
+                  galleryFlatListRef.current?.scrollToIndex({
+                    index: nextIndex,
+                    animated: true,
+                  });
+                }}
+                activeOpacity={0.7}>
+                <Icon name="chevron-forward" size={24} color="#FFFFFF" />
+              </TouchableOpacity>
+            )}
+        </View>
       </Modal>
 
       {/* Interactive WebView Scraper Modal */}
@@ -982,28 +1084,75 @@ const styles = StyleSheet.create({
   bodyContent: {
     paddingBottom: 90,
   },
-  imageModalContainer: {
+  galleryModalContainer: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.95)',
+    backgroundColor: '#000000',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  fullImage: {
-    width: '100%',
-    height: '80%',
-  },
-  imageCloseBtn: {
+  galleryHeader: {
     position: 'absolute',
-    top: 45,
-    right: 20,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    top: Platform.OS === 'ios' ? 44 : (StatusBar.currentHeight || 24) + 10,
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    zIndex: 20,
+  },
+  galleryCounterBadge: {
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  galleryCounterText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  galleryCloseBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  gallerySlide: {
+    width: SCREEN_WIDTH,
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  galleryImage: {
+    width: SCREEN_WIDTH,
+    height: '80%',
+  },
+  galleryNavBtn: {
+    position: 'absolute',
+    top: '50%',
+    marginTop: -22,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+    zIndex: 20,
+  },
+  galleryNavLeft: {
+    left: 16,
+  },
+  galleryNavRight: {
+    right: 16,
   },
   modalContainer: {
     flex: 1,
@@ -1047,6 +1196,42 @@ const styles = StyleSheet.create({
   },
   flexOne: {
     flex: 1,
+  },
+  loadErrorCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.3)',
+    borderRadius: movieTheme.radius.md,
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 12,
+    gap: 12,
+  },
+  loadErrorTitle: {
+    ...typography.tokens.bodyMedium,
+    color: '#fbbf24',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  loadErrorSub: {
+    ...typography.tokens.caption,
+    color: 'rgba(255, 255, 255, 0.7)',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  retryBtn: {
+    backgroundColor: '#f59e0b',
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: movieTheme.radius.sm,
+  },
+  retryBtnText: {
+    ...typography.tokens.button,
+    color: '#000000',
+    fontWeight: '800',
+    fontSize: 12,
   },
 });
 export default MovieDetailsScreen;

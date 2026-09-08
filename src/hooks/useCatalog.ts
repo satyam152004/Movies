@@ -5,6 +5,8 @@ import {CatalogItem} from '../data/models';
 import {CacheStorage} from '../services/storage/cache.storage';
 import {MovieMetadataResolver} from '../services/movieMetadataResolver';
 
+import {NetworkService} from '../services/network.service';
+
 export type DataState =
   | 'idle'
   | 'loading'
@@ -23,6 +25,7 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
   const [lastUpdatedMessage, setLastUpdatedMessage] = useState<string>('');
 
   const catalogService = CatalogService.getInstance();
+  const networkService = NetworkService.getInstance();
   const isMountedRef = useRef(true);
 
   // Keep track of parameters using refs to avoid re-triggering hooks on prop changes incorrectly
@@ -55,6 +58,20 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
     };
   }, []);
 
+  // Subscribe to central NetworkService connectivity changes
+  useEffect(() => {
+    const removeListener = networkService.addListener(isOnline => {
+      if (isMountedRef.current) {
+        setIsOffline(!isOnline);
+        if (isOnline && enabled) {
+          console.info('[useCatalog] Network restored. Auto-revalidating catalog...');
+          loadData(true, 1, false);
+        }
+      }
+    });
+    return () => removeListener();
+  }, [networkService, enabled]);
+
   // Update elapsed time label periodically
   useEffect(() => {
     if (!cachedAt) {return;}
@@ -77,6 +94,26 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
       append: boolean = false,
     ) => {
       if (!isMountedRef.current || !enabled) {return;}
+
+      const online = networkService.isOnline();
+      if (!online) {
+        setIsOffline(true);
+        // If we have cached movies, show them; otherwise mark status offline
+        if (page === 1 && !categoryPathRef.current) {
+          const cache = await catalogService.getCachedCatalog();
+          if (cache && cache.data && cache.data.length > 0) {
+            const hydratedCache = await hydrateMoviesWithRatings(cache.data);
+            setMovies(hydratedCache);
+            setStatus('success');
+            return;
+          }
+        }
+        if (movies.length === 0) {
+          setStatus('offline');
+          setError('No internet connection. Please check your network.');
+        }
+        return;
+      }
 
       try {
         // 1. If page 1, try reading local cache first (SWR implementation)
@@ -131,10 +168,8 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
         setStatus('success');
 
         // Trigger background TMDb identity resolution/enrichment after updating catalog state
-        // (Do not block layout/UI rendering)
         MovieMetadataResolver.resolveGroups(hydratedFresh)
           .then(async enrichedGroups => {
-            // Write enriched rating directly back to items in state if ratings changed
             if (isMountedRef.current && enrichedGroups.length > 0) {
               setMovies(prev => {
                 return prev.map(item => {
@@ -161,6 +196,7 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
         setError(errMsg);
 
         const isNetErr =
+          !networkService.isOnline() ||
           errMsg.toLowerCase().includes('network') ||
           errMsg.toLowerCase().includes('timeout') ||
           errMsg.toLowerCase().includes('dns') ||
@@ -171,7 +207,6 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
           setIsOffline(true);
         }
 
-        // If we failed but already have cached data, don't show full-screen error
         if (movies.length > 0) {
           setStatus('success');
         } else {

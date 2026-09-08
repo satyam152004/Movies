@@ -105,8 +105,8 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
                 activeTasks.remove(id)
             }
 
-            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val cineAppDir = File(downloadsDir, "CineApp")
+            val appDownloadsDir = reactApplicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: reactApplicationContext.filesDir
+            val cineAppDir = File(appDownloadsDir, "CineApp")
             if (!cineAppDir.exists()) {
                 cineAppDir.mkdirs()
             }
@@ -288,7 +288,7 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
             }
         }
 
-        // Finalize completed download: rename .part to final target file
+        // Finalize completed download: rename .part to final target file & publish to MediaStore / Public Downloads
         if (task.status == "SUCCESSFUL") {
             try {
                 if (task.temporaryFile.exists()) {
@@ -304,15 +304,10 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
                         }
                         task.temporaryFile.delete()
                     }
-                    Log.d(TAG, "File finalized successfully: ${task.destinationFile.absolutePath}")
-                    // Notify media scanner to index the file so it shows in the user's Gallery app
-                    android.media.MediaScannerConnection.scanFile(
-                        reactApplicationContext,
-                        arrayOf(task.destinationFile.absolutePath),
-                        null
-                    ) { path, uri ->
-                        Log.d(TAG, "MediaScanner scanned completed download file: $path -> URI: $uri")
-                    }
+                    Log.d(TAG, "Local file finalized successfully: ${task.destinationFile.absolutePath}")
+
+                    // Publish completed file to user-accessible public Downloads / MediaStore
+                    publishToPublicDownloads(task)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error renaming completed .part file: ${e.message}", e)
@@ -323,6 +318,78 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
 
         DownloadTaskPersistence.saveTasks(reactApplicationContext, activeTasks)
         updateServiceState()
+    }
+
+    private fun getMimeType(filename: String): String {
+        val ext = filename.substringAfterLast('.', "").toLowerCase()
+        return when (ext) {
+            "mp4" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "avi" -> "video/x-msvideo"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            else -> "video/*"
+        }
+    }
+
+    private fun publishToPublicDownloads(task: DownloadTask) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val contentValues = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, task.filename)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, getMimeType(task.filename))
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/CineApp")
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val resolver = reactApplicationContext.contentResolver
+                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { outputStream ->
+                        task.destinationFile.inputStream().use { inputStream ->
+                            inputStream.copyTo(outputStream)
+                        }
+                    }
+                    contentValues.clear()
+                    contentValues.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                    resolver.update(uri, contentValues, null, null)
+                    Log.d(TAG, "[MEDIA_STORE] Successfully published to MediaStore.Downloads: $uri")
+                } else {
+                    fallbackPublicSave(task)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error publishing to MediaStore on Android 10+: ${e.message}", e)
+                fallbackPublicSave(task)
+            }
+        } else {
+            fallbackPublicSave(task)
+        }
+    }
+
+    private fun fallbackPublicSave(task: DownloadTask) {
+        try {
+            val publicDownloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val publicCineAppDir = File(publicDownloadsDir, "CineApp")
+            if (!publicCineAppDir.exists()) publicCineAppDir.mkdirs()
+            val publicFile = File(publicCineAppDir, task.filename)
+            if (task.destinationFile.exists()) {
+                if (publicFile.exists()) publicFile.delete()
+                task.destinationFile.inputStream().use { input ->
+                    publicFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                Log.d(TAG, "File copied to public Downloads/CineApp: ${publicFile.absolutePath}")
+                android.media.MediaScannerConnection.scanFile(
+                    reactApplicationContext,
+                    arrayOf(publicFile.absolutePath),
+                    null
+                ) { path, uri ->
+                    Log.d(TAG, "MediaScanner scanned public download file: $path -> URI: $uri")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving to public storage fallback: ${e.message}", e)
+        }
     }
 
     @ReactMethod
@@ -431,12 +498,18 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
     @ReactMethod
     fun playVideo(filename: String, promise: Promise) {
         try {
-            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val cineAppDir = File(downloadsDir, "CineApp")
-            val file = File(cineAppDir, filename)
+            val appDownloadsDir = reactApplicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: reactApplicationContext.filesDir
+            val cineAppTempDir = File(appDownloadsDir, "CineApp")
+            var targetFile = File(cineAppTempDir, filename)
             
-            if (!file.exists()) {
-                promise.reject("FILE_NOT_FOUND", "File does not exist: ${file.absolutePath}")
+            if (!targetFile.exists()) {
+                val publicDownloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val publicCineAppDir = File(publicDownloadsDir, "CineApp")
+                targetFile = File(publicCineAppDir, filename)
+            }
+
+            if (!targetFile.exists()) {
+                promise.reject("FILE_NOT_FOUND", "File does not exist: ${targetFile.absolutePath}")
                 return
             }
 
@@ -448,9 +521,9 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
                 Log.e(TAG, "Failed to disable StrictMode file exposure check: ${e.message}")
             }
 
-            val uri = android.net.Uri.fromFile(file)
+            val uri = android.net.Uri.fromFile(targetFile)
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "video/*")
+                setDataAndType(uri, getMimeType(filename))
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }

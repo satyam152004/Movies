@@ -11,7 +11,7 @@ import {movieTheme} from './theme';
 
 interface MovieGalleryProps {
   screenshots: string[];
-  onScreenshotPress: (url: string) => void;
+  onScreenshotPress: (index: number) => void;
 }
 
 export const MovieGallery: React.FC<MovieGalleryProps> = ({
@@ -33,7 +33,7 @@ export const MovieGallery: React.FC<MovieGalleryProps> = ({
           <TouchableOpacity
             key={idx}
             style={styles.card}
-            onPress={() => onScreenshotPress(src)}
+            onPress={() => onScreenshotPress(idx)}
             activeOpacity={0.8}>
             <Image
               source={{uri: src}}

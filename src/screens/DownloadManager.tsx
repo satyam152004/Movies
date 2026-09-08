@@ -439,37 +439,44 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
       </View>
 
       {/* Filter Tabs (Only shown if downloads exist) */}
-      <View style={styles.tabsWrapper}>
-        {(['all', 'downloading', 'completed', 'failed'] as TabType[]).map(
-          tab => (
-            <TouchableOpacity
-              key={tab}
-              style={[
-                styles.tabItem,
-                activeTab === tab && styles.tabItemActive,
-              ]}
-              onPress={() => {
-                setActiveTab(tab);
-                const clickTime = new Date().toLocaleTimeString();
-                ScraperService.getInstance().log(
-                  `Download Tab clicked: "${tab}" at ${clickTime}`,
-                  'info',
-                );
-              }}
-              activeOpacity={0.7}
-              accessibilityLabel={`${tab} filter`}
-              accessibilityRole="tab">
-              <Text
+      <View style={styles.tabsContainer}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          overScrollMode="never"
+          bounces={false}
+          contentContainerStyle={styles.tabsScrollContent}>
+          {(['all', 'downloading', 'completed', 'failed'] as TabType[]).map(
+            tab => (
+              <TouchableOpacity
+                key={tab}
                 style={[
-                  styles.tabText,
-                  activeTab === tab && styles.tabTextActive,
-                ]}>
-                {tab.charAt(0).toUpperCase() + tab.slice(1)} ({counts[tab] || 0}
-                )
-              </Text>
-            </TouchableOpacity>
-          ),
-        )}
+                  styles.tabItem,
+                  activeTab === tab && styles.tabItemActive,
+                ]}
+                onPress={() => {
+                  setActiveTab(tab);
+                  const clickTime = new Date().toLocaleTimeString();
+                  ScraperService.getInstance().log(
+                    `Download Tab clicked: "${tab}" at ${clickTime}`,
+                    'info',
+                  );
+                }}
+                activeOpacity={0.7}
+                accessibilityLabel={`${tab} filter`}
+                accessibilityRole="tab">
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.tabText,
+                    activeTab === tab && styles.tabTextActive,
+                  ]}>
+                  {`${tab.charAt(0).toUpperCase() + tab.slice(1)} (${counts[tab] || 0})`}
+                </Text>
+              </TouchableOpacity>
+            ),
+          )}
+        </ScrollView>
       </View>
 
       {/* Populated State Renderer */}
@@ -624,17 +631,22 @@ const styles = StyleSheet.create({
     padding: 0,
     fontWeight: typography.weights.semibold,
   },
-  tabsWrapper: {
+  tabsContainer: {
     height: 48,
-    flexDirection: 'row',
-    marginHorizontal: spacing.md,
     marginTop: 16,
     marginBottom: 8,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255, 255, 255, 0.08)',
   },
+  tabsScrollContent: {
+    paddingHorizontal: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexGrow: 1,
+    justifyContent: 'space-between',
+  },
   tabItem: {
-    flex: 1,
+    paddingHorizontal: 8,
     justifyContent: 'center',
     alignItems: 'center',
     height: '100%',
@@ -646,8 +658,7 @@ const styles = StyleSheet.create({
   },
   tabText: {
     ...typography.tokens.secondary,
-
-    
+    fontSize: 12.5,
     fontWeight: typography.weights.bold,
     color: colors.textSecondary,
   },

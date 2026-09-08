@@ -316,52 +316,30 @@ function App(): React.JSX.Element {
       if (!detail.imageUrl && item.imageUrl) {
         detail.imageUrl = item.imageUrl;
       }
-      detail.enrichmentPending = true;
-      // Keep watchlist/active state representation valid but update details
-      setSelectedMovie(detail);
 
-      // Hydrate with TMDB details progressively in background
-      console.info(`[App Debug] Before enrichment for: "${detail.title}"`);
-      TmdbService.getInstance()
-        .enrichMovie(detail)
-        .then(enrichedDetail => {
-          console.info('[App Debug] After enrichment. Enriched properties:', {
-            backdropUrl: enrichedDetail.backdropUrl,
-            castCount: enrichedDetail.enrichedCast?.length,
-            crewCount: enrichedDetail.enrichedCrew?.length,
-          });
-          enrichedDetail.enrichmentPending = false;
-          console.info('[App Debug] Before setMovie() state update');
-          setSelectedMovie(prev => {
-            if (prev && prev.url === item.url) {
-              // Preserve working imageUrl if enriched response doesn't have it
-              if (!enrichedDetail.imageUrl && prev.imageUrl) {
-                enrichedDetail.imageUrl = prev.imageUrl;
-              }
-              return enrichedDetail;
-            }
-            return prev;
-          });
-        })
-        .catch(e => {
-          console.warn('TMDb enrichment background error', e);
-          setSelectedMovie(prev => {
-            if (prev && prev.url === item.url) {
-              return {
-                ...prev,
-                enrichmentPending: false,
-              };
-            }
-            return prev;
-          });
-        });
+      // Perform TMDB / IMDb enrichment first before displaying details
+      console.info(`[App Debug] Performing TMDB/IMDb enrichment 1st for: "${detail.title}"`);
+      let finalDetail = detail;
+      try {
+        finalDetail = await TmdbService.getInstance().enrichMovie(detail);
+        if (!finalDetail.imageUrl && item.imageUrl) {
+          finalDetail.imageUrl = item.imageUrl;
+        }
+      } catch (e) {
+        console.warn('TMDb enrichment error, using scraped HDHub4u details as fallback', e);
+      }
+      finalDetail.enrichmentPending = false;
+
+      setSelectedMovie(finalDetail);
     } catch (err: any) {
       scraper.log(
         `Failed to fetch details for: ${item.title}. Error: ${err.message}`,
         'error',
       );
-      Alert.alert('Error', `Failed to load details: ${err.message}`);
-      setScreen('main');
+      setSelectedMovie({
+        ...partialMovie,
+        loadError: err.message || 'Failed to load details. Check internet connection.',
+      } as MovieDetail);
     } finally {
       setIsDetailLoading(false);
     }
@@ -520,6 +498,15 @@ function App(): React.JSX.Element {
           movie={selectedMovie}
           onBack={goBack}
           onSelectItem={handleSelectItem}
+          onRetryLoad={() => {
+            if (selectedMovie) {
+              handleSelectItem({
+                title: selectedMovie.title,
+                url: selectedMovie.url,
+                imageUrl: selectedMovie.imageUrl || '',
+              });
+            }
+          }}
           childBackHandlerRef={childBackHandlerRef}
           onStartDownload={async (title, size, url) => {
             try {

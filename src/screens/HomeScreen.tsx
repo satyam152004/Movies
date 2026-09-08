@@ -409,28 +409,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       )}
 
-      {/* Categories placeholder to preserve layout space in FlatList */}
-      <View style={{height: 60, backgroundColor: 'transparent'}} />
 
-      {/* SWR Status Banner */}
-      {(isOffline || error) && (
-        <View style={styles.statusBanner}>
-          <View style={styles.statusDotRow}>
-            <View
-              style={[
-                styles.statusDot,
-                {
-                  backgroundColor: isOffline
-                    ? '#EF4444'
-                    : error
-                    ? '#F59E0B'
-                    : '#10B981',
-                },
-              ]}
-            />
-          </View>
-        </View>
-      )}
 
       <View style={styles.content}>
         {!selectedCategory &&
