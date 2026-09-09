@@ -47,6 +47,7 @@ export interface MovieDetail {
   enrichedCrew?: {name: string; job: string}[];
   enrichmentPending?: boolean;
   rating?: number;
+  trailerKey?: string;
 }
 
 export type DownloadStatus =

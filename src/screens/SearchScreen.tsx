@@ -27,6 +27,8 @@ import {ScraperService} from '../services/scraper.service';
 import Icon from 'react-native-vector-icons/Ionicons';
 import {formatDisplayTitle} from '../utils/formatDisplayTitle';
 import {VoiceSearchService} from '../services/voiceSearch.service';
+import {MovieMetadataResolver} from '../services/movieMetadataResolver';
+import {MovieGroup} from '../models/movie.types';
 
 import {useProfile} from '../hooks/useProfile';
 
@@ -213,6 +215,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   const {profile, getInitials} = useProfile();
   const [search, setSearch] = useState('');
   const [searchResults, setSearchResults] = useState<CatalogItem[]>([]);
+  const [enrichedSearchGroups, setEnrichedSearchGroups] = useState<MovieGroup[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [searchPage, setSearchPage] = useState(1);
   const [hasMoreSearch, setHasMoreSearch] = useState(true);
@@ -471,7 +474,43 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     }
   };
 
-  const displayItems = search ? searchResults : items;
+  useEffect(() => {
+    let active = true;
+    if (searchResults.length > 0) {
+      MovieMetadataResolver.resolveGroups(searchResults).then(resolved => {
+        if (active && resolved && resolved.length > 0) {
+          setEnrichedSearchGroups(resolved);
+        }
+      });
+    } else {
+      setEnrichedSearchGroups([]);
+    }
+    return () => {
+      active = false;
+    };
+  }, [searchResults]);
+
+  const enrichedSearchResults = useMemo(() => {
+    if (enrichedSearchGroups.length > 0) {
+      return searchResults.map(item => {
+        const group = enrichedSearchGroups.find(g =>
+          g.releases.some(r => r.url === item.url) || g.representativeItem.url === item.url
+        );
+        if (group) {
+          return {
+            ...item,
+            imageUrl: group.imageUrl || item.imageUrl,
+            rating: group.rating !== undefined ? group.rating : item.rating,
+            year: group.year || item.year,
+          };
+        }
+        return item;
+      });
+    }
+    return searchResults;
+  }, [enrichedSearchGroups, searchResults]);
+
+  const displayItems = search ? enrichedSearchResults : items;
 
   const filteredItems = displayItems;
 
@@ -490,7 +529,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
 
   const renderGridCard = ({item}: {item: CatalogItem}) => (
     <View style={styles.gridCardWrapper}>
-      <MovieCard item={item} onPress={() => onSelectItem(item)} />
+      <MovieCard item={item} rating={item.rating} onPress={() => onSelectItem(item)} />
     </View>
   );
 

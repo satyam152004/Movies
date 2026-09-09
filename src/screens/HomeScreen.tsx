@@ -119,10 +119,42 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     { movieId: '7-dogs-2026', position: 1200, duration: 7200, updatedAt: Date.now() },
   ]);
 
-  const featuredMovie = useMemo(
-    () => (items.length > 0 ? items[0] : null),
-    [items],
-  );
+  const [trendingSectionMovies, setTrendingSectionMovies] = useState<MovieGroup[]>([]);
+  const [top10SectionMovies, setTop10SectionMovies] = useState<MovieGroup[]>([]);
+  const [actionSectionMovies, setActionSectionMovies] = useState<MovieGroup[]>([]);
+  const [comedySectionMovies, setComedySectionMovies] = useState<MovieGroup[]>([]);
+  const [collectionsSectionMovies, setCollectionsSectionMovies] = useState<MovieGroup[]>([]);
+  const [enrichedCatalogGroups, setEnrichedCatalogGroups] = useState<MovieGroup[]>([]);
+  const [isDiscoveryLoading, setIsDiscoveryLoading] = useState(true);
+
+  React.useEffect(() => {
+    let active = true;
+    if (items.length > 0) {
+      MovieMetadataResolver.resolveGroups(items).then(resolved => {
+        if (active && resolved && resolved.length > 0) {
+          setEnrichedCatalogGroups(resolved);
+        }
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [items]);
+
+  // TMDB Primary Featured Movie Group (Trending #1 movie from TMDB)
+  const featuredGroup = useMemo(() => {
+    if (trendingSectionMovies.length > 0) {
+      return trendingSectionMovies[0];
+    }
+    return null;
+  }, [trendingSectionMovies]);
+
+  const featuredMovie = useMemo(() => {
+    if (featuredGroup) {
+      return featuredGroup.representativeItem;
+    }
+    return items.length > 0 ? items[0] : null;
+  }, [featuredGroup, items]);
 
   const isFeaturedWatchlisted = useMemo(() => {
     if (!featuredMovie) {
@@ -130,13 +162,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
     return watchlist.some(w => w.url === featuredMovie.url);
   }, [featuredMovie, watchlist]);
-
-  const [trendingSectionMovies, setTrendingSectionMovies] = useState<MovieGroup[]>([]);
-  const [top10SectionMovies, setTop10SectionMovies] = useState<MovieGroup[]>([]);
-  const [actionSectionMovies, setActionSectionMovies] = useState<MovieGroup[]>([]);
-  const [comedySectionMovies, setComedySectionMovies] = useState<MovieGroup[]>([]);
-  const [collectionsSectionMovies, setCollectionsSectionMovies] = useState<MovieGroup[]>([]);
-  const [isDiscoveryLoading, setIsDiscoveryLoading] = useState(true);
 
   React.useEffect(() => {
     let active = true;
@@ -188,8 +213,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   }, []);
 
   const latestMovies = useMemo(() => {
+    if (enrichedCatalogGroups.length > 0) {
+      return enrichedCatalogGroups.slice(0, 10);
+    }
     return groupCatalogItems(items).slice(0, 10);
-  }, [items]);
+  }, [enrichedCatalogGroups, items]);
+
+  const enrichedItems = useMemo(() => {
+    if (enrichedCatalogGroups.length > 0) {
+      return items.map(item => {
+        const group = enrichedCatalogGroups.find(g =>
+          g.releases.some(r => r.url === item.url) || g.representativeItem.url === item.url
+        );
+        if (group) {
+          return {
+            ...item,
+            imageUrl: group.imageUrl || item.imageUrl,
+            rating: group.rating !== undefined ? group.rating : item.rating,
+            year: group.year || item.year,
+          };
+        }
+        return item;
+      });
+    }
+    return items;
+  }, [enrichedCatalogGroups, items]);
 
   const continueWatchingMovies = useMemo(() => {
     const continueWatchingProgress = watchProgress
@@ -389,19 +437,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const renderHeader = () => (
     <View style={styles.headerContainer}>
-      {featuredMovie && !selectedCategory && (
+      {(featuredGroup || featuredMovie) && !selectedCategory && (
         <View style={styles.bannerWrapper}>
           <HeroBanner
-            title={formatDisplayTitle(featuredMovie.title)}
-            imageUrl={featuredMovie.imageUrl}
-            year={featuredMovie.year}
-            resolution={featuredMovie.resolution}
-            isDualAudio={featuredMovie.isDualAudio}
-            onPlayPress={() => onSelectItem(featuredMovie)}
-            onInfoPress={() => onSelectItem(featuredMovie)}
+            title={featuredGroup ? featuredGroup.title : formatDisplayTitle(featuredMovie!.title)}
+            backdropUrl={featuredGroup?.backdropUrl}
+            imageUrl={featuredGroup?.imageUrl || featuredMovie?.imageUrl}
+            year={featuredGroup?.year || featuredMovie?.year}
+            rating={featuredGroup?.rating || featuredMovie?.rating}
+            resolution={featuredMovie?.resolution}
+            isDualAudio={featuredMovie?.isDualAudio}
+            onPlayPress={() => onSelectItem(featuredMovie!)}
+            onInfoPress={() => onSelectItem(featuredMovie!)}
             isWatchlisted={isFeaturedWatchlisted}
             onWatchlistPress={
-              onToggleWatchlist
+              onToggleWatchlist && featuredMovie
                 ? () => onToggleWatchlist(featuredMovie)
                 : undefined
             }
@@ -433,6 +483,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     <View key={movie.movieId} style={styles.numberedCardContainer}>
       <MovieCard
         item={movie.representativeItem}
+        rating={movie.rating}
         onPress={() => onSelectItem(movie.representativeItem)}
         width={130}
         isWatchlisted={watchlist.some(
@@ -485,6 +536,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <MovieCard
                         key={movie.movieId}
                         item={movie.representativeItem}
+                        rating={movie.rating}
                         onPress={() => onSelectItem(movie.representativeItem)}
                         width={130}
                         isWatchlisted={watchlist.some(w => w.url === movie.representativeItem.url)}
@@ -498,6 +550,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <MovieCard
                       key={movie.movieId}
                       item={movie.representativeItem}
+                      rating={movie.rating}
                       onPress={() => onSelectItem(movie.representativeItem)}
                       width={130}
                       isWatchlisted={watchlist.some(w => w.url === movie.representativeItem.url)}
@@ -561,12 +614,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     <View style={styles.container}>
       <Animated.FlatList
         style={styles.container}
-        data={items}
+        data={enrichedItems}
         keyExtractor={(item, index) => `${item.url}-${index}`}
         renderItem={({item}) => (
           <View style={styles.gridCardWrapper}>
             <MovieCard
               item={item}
+              rating={item.rating}
               onPress={() => onSelectItem(item)}
               isWatchlisted={watchlist.some(w => w.url === item.url)}
               onWatchlistPress={onToggleWatchlist ? () => onToggleWatchlist(item) : undefined}
@@ -577,7 +631,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         columnWrapperStyle={styles.gridRowWrapper}
         contentContainerStyle={[
           styles.gridListContent,
-          selectedCategory ? {paddingTop: headerHeight + 12} : null,
+          selectedCategory ? {paddingTop: headerHeight + 60 + 12} : null,
         ]}
         ListHeaderComponent={renderHeader}
         ListFooterComponent={renderFooter}
@@ -768,7 +822,7 @@ const styles = StyleSheet.create({
   content: {
     paddingBottom: spacing.lg,
     backgroundColor: colors.background,
-    paddingTop: spacing.xs,
+    paddingTop: 60,
     gap: 20,
   },
   categoryContainer: {
@@ -820,8 +874,8 @@ const styles = StyleSheet.create({
   },
   sectionHeaderSpacing: {
     paddingHorizontal: 0,
-    marginTop: 0,
-    marginBottom: -8,
+    marginTop: 8,
+    marginBottom: 8,
   },
   gridListContent: {
     backgroundColor: colors.background,

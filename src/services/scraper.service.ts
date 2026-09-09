@@ -227,14 +227,50 @@ export class ScraperService {
     });
   }
 
-  public async detectStack(
-    url: string,
-  ): Promise<{ stack: string; isStatic: boolean }> {
-    let domain = url;
+  public async getActiveDomain(): Promise<string> {
     try {
-      domain = new URL(url).origin;
+      const cached = await CacheStorage.getDiscoveredUrl();
+      if (cached) {
+        return cached.endsWith('/') ? cached : `${cached}/`;
+      }
     } catch (e) {
       // ignore
+    }
+    return 'https://new5.hdhub4u.cl/';
+  }
+
+  public normalizeHdHubUrlSync(url: string, activeDomain: string): string {
+    if (!url) return url;
+    const origin = activeDomain.replace(/\/$/, '');
+
+    const httpMatch = url.match(/^(https?:\/\/)([^\/]+)(\/.*)?$/i);
+    if (httpMatch) {
+      const host = httpMatch[2].toLowerCase();
+      const pathAndQuery = httpMatch[3] || '/';
+      if (host.includes('hdhub')) {
+        return `${origin}${pathAndQuery}`;
+      }
+      return url;
+    } else {
+      const cleanPath = url.startsWith('/') ? url : `/${url}`;
+      return `${origin}${cleanPath}`;
+    }
+  }
+
+  public async normalizeHdHubUrl(url: string): Promise<string> {
+    if (!url) return url;
+    const activeDomain = await this.getActiveDomain();
+    return this.normalizeHdHubUrlSync(url, activeDomain);
+  }
+
+  public async detectStack(
+    urlInput: string,
+  ): Promise<{ stack: string; isStatic: boolean }> {
+    const url = await this.normalizeHdHubUrl(urlInput);
+    let domain = url;
+    const domainMatch = url.match(/^(https?:\/\/[^\/]+)/i);
+    if (domainMatch) {
+      domain = domainMatch[1];
     }
 
     if (this.cachedStackDetect[domain]) {
@@ -313,13 +349,6 @@ export class ScraperService {
       this.cachedStackDetect[domain] = fallbackRes;
       return fallbackRes;
     } catch (err: any) {
-      if (!err.response) {
-        this.log(
-          `Network connectivity error during tech detection: ${err.message}. Network is unreachable.`,
-          'error',
-        );
-        throw err;
-      }
       this.log(
         `Network check failed during tech detection: ${err.message}. Defaulting to dynamic client.`,
         'warn',
@@ -458,10 +487,11 @@ export class ScraperService {
    * Scrapes catalog/listings
    */
   public async scrapeCatalogPage(
-    url: string,
+    urlInput: string,
     forceDynamic = false,
     page?: number,
   ): Promise<{ items: CatalogItem[]; nextPageUrl: string | null }> {
+    const url = await this.normalizeHdHubUrl(urlInput);
     let targetUrl = url;
     if (page && page > 1) {
       const cleanBase = url.replace(/\/$/, '');
@@ -501,9 +531,10 @@ export class ScraperService {
    * Scrapes individual detail page
    */
   public async scrapeMovieDetail(
-    url: string,
+    urlInput: string,
     forceDynamic = false,
   ): Promise<MovieDetail> {
+    const url = await this.normalizeHdHubUrl(urlInput);
     let html = '';
 
     if (forceDynamic) {
@@ -1074,9 +1105,8 @@ export class ScraperService {
               doc.post_thumbnail ||
               'https://upload.wikimedia.org/wikipedia/commons/thumb/6/65/No-Image-Placeholder.svg/315px-No-Image-Placeholder.svg.png?20200912122019';
             let permalink = doc.permalink || '';
-            if (permalink && !permalink.startsWith('http')) {
-              permalink = `${origin}${permalink.startsWith('/') ? '' : '/'
-                }${permalink}`;
+            if (permalink) {
+              permalink = this.normalizeHdHubUrlSync(permalink, activeDomain);
             }
             return {
               title: doc.post_title || 'Unknown Title',

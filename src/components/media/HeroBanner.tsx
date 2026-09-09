@@ -18,7 +18,9 @@ const HERO_HEIGHT = Math.min(Math.max(SCREEN_HEIGHT * 0.58, 450), 550);
 interface HeroBannerProps {
   title: string;
   imageUrl?: string;
+  backdropUrl?: string;
   year?: string;
+  rating?: number;
   resolution?: string;
   isDualAudio?: boolean;
   onPlayPress?: () => void;
@@ -30,7 +32,9 @@ interface HeroBannerProps {
 export const HeroBanner: React.FC<HeroBannerProps> = ({
   title,
   imageUrl,
+  backdropUrl,
   year,
+  rating,
   resolution,
   isDualAudio,
   onPlayPress,
@@ -38,11 +42,13 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   isWatchlisted = false,
   onWatchlistPress,
 }) => {
+  const displayImage = backdropUrl || imageUrl;
+
   return (
     <View style={styles.container}>
-      {imageUrl ? (
+      {displayImage ? (
         <Image
-          source={{uri: imageUrl}}
+          source={{uri: displayImage}}
           style={styles.image as ImageStyle}
           resizeMode="cover"
         />
@@ -75,6 +81,14 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
         <View style={styles.metadataRow}>
           {/* Year */}
           {year && <Text style={styles.metaText}>{year}</Text>}
+
+          {/* Rating Badge */}
+          {rating !== undefined && rating > 0 && (
+            <View style={styles.ratingBadge}>
+              <Icon name="star" size={10} color="#FBBF24" style={styles.starIcon} />
+              <Text style={styles.ratingText}>{rating.toFixed(1)}</Text>
+            </View>
+          )}
 
           {/* Resolution Badge */}
           {resolution && (
@@ -199,6 +213,24 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontSize: 12,
     fontWeight: typography.weights.semibold,
+  },
+  ratingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(251, 191, 36, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.35)',
+    borderRadius: 4,
+    paddingVertical: 1,
+    paddingHorizontal: 6,
+  },
+  starIcon: {
+    marginRight: 3,
+  },
+  ratingText: {
+    color: '#FBBF24',
+    fontSize: 10,
+    fontWeight: typography.weights.bold,
   },
   resolutionBadge: {
     borderWidth: 1,

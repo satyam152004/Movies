@@ -24,6 +24,16 @@ function mergeStoryline(
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
 const TMDB_BASE_URL = 'https://api.tmdb.org/3';
 
+export interface TmdbVideo {
+  id: string;
+  key: string;
+  name: string;
+  site: string;
+  type: string;
+  official?: boolean;
+  published_at?: string;
+}
+
 export class TmdbService {
   private static instance: TmdbService;
 
@@ -183,6 +193,7 @@ export class TmdbService {
 
       const overview = details.overview || undefined;
       const rating = details.vote_average || undefined;
+      const trailerKey = this.extractTrailerKey(details.videos?.results);
 
       const enrichedFields = {
         tmdbId: String(tmdbId),
@@ -199,6 +210,7 @@ export class TmdbService {
         enrichedCrew,
         overview,
         rating,
+        trailerKey,
       };
 
       // Prefetch images in background
@@ -333,6 +345,36 @@ export class TmdbService {
       console.warn(`Failed to retrieve full TMDB ${type} details`, e);
     }
     return null;
+  }
+
+  private extractTrailerKey(videos?: TmdbVideo[]): string | undefined {
+    if (!videos || !Array.isArray(videos) || videos.length === 0) {
+      return undefined;
+    }
+    // 1. Official YouTube Trailer
+    const officialTrailer = videos.find(
+      v => v.site === 'YouTube' && v.type === 'Trailer' && v.official && v.key,
+    );
+    if (officialTrailer) {
+      return officialTrailer.key;
+    }
+    // 2. Any YouTube Trailer
+    const anyTrailer = videos.find(
+      v => v.site === 'YouTube' && v.type === 'Trailer' && v.key,
+    );
+    if (anyTrailer) {
+      return anyTrailer.key;
+    }
+    // 3. YouTube Teaser
+    const teaser = videos.find(
+      v => v.site === 'YouTube' && v.type === 'Teaser' && v.key,
+    );
+    if (teaser) {
+      return teaser.key;
+    }
+    // 4. Any YouTube Video
+    const anyYt = videos.find(v => v.site === 'YouTube' && v.key);
+    return anyYt?.key;
   }
 
   private extractLogoUrl(logos?: any[]): string | undefined {

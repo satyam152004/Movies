@@ -1,6 +1,16 @@
 import * as cheerio from 'cheerio';
 import {MovieDetail, DownloadLink} from '../model/movie.model';
 
+function safeResolveUrl(url: string, baseUrl: string): string {
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://')) {
+    return url;
+  }
+  const cleanBase = baseUrl ? baseUrl.replace(/\/$/, '') : '';
+  const cleanPath = url.startsWith('/') ? url : `/${url}`;
+  return `${cleanBase}${cleanPath}`;
+}
+
 /**
  * Parses individual movie detail pages to extract complete metadata and link sheets
  */
@@ -43,8 +53,8 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
       .attr('src') ||
     pageBody.find('img').first().attr('src') ||
     '';
-  if (imageUrl && !imageUrl.startsWith('http')) {
-    imageUrl = new URL(imageUrl, pageUrl).toString();
+  if (imageUrl) {
+    imageUrl = safeResolveUrl(imageUrl, pageUrl);
   }
 
   // Helper to extract fields using text matching
@@ -145,9 +155,7 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
       const isNotPoster = src !== imageUrl && !src.includes('joinwhatsapp');
 
       if (isScreenshot || (isNotPoster && screenshots.length < 6)) {
-        const fullUrl = src.startsWith('http')
-          ? src
-          : new URL(src, pageUrl).toString();
+        const fullUrl = safeResolveUrl(src, pageUrl);
         if (!screenshots.includes(fullUrl)) {
           screenshots.push(fullUrl);
         }
@@ -179,9 +187,7 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
       return;
     }
 
-    const fullUrl = href.startsWith('http')
-      ? href
-      : new URL(href, pageUrl).toString();
+    const fullUrl = safeResolveUrl(href, pageUrl);
     const cleanLabel = label
       .replace(/[\n\t]/g, ' ')
       .replace(/\s+/g, ' ')
@@ -259,9 +265,7 @@ export function parseDownloadPage(
       return;
     }
 
-    const fullUrl = href.startsWith('http')
-      ? href
-      : new URL(href, pageUrl).toString();
+    const fullUrl = safeResolveUrl(href, pageUrl);
 
     // Exclude promo/tutorial links
     const isPromo =
@@ -299,9 +303,7 @@ export function parseDownloadPage(
     const btnText = $form.find('button').text().trim() || 'GDrive [Login]';
     const inputVal = $form.find('input[name="r"]').val();
     if (inputVal && typeof inputVal === 'string') {
-      const fullUrl = inputVal.startsWith('http')
-        ? inputVal
-        : new URL(inputVal, pageUrl).toString();
+      const fullUrl = safeResolveUrl(inputVal, pageUrl);
       if (!links.some(l => l.url === fullUrl)) {
         links.push({
           label: btnText.replace(/\s+/g, ' ').trim(),
@@ -348,9 +350,7 @@ export function parseDirectDownloadPage(
       return;
     }
 
-    const fullUrl = href.startsWith('http')
-      ? href
-      : new URL(href, pageUrl).toString();
+    const fullUrl = safeResolveUrl(href, pageUrl);
 
     // Direct download matching
     const isDirect =
@@ -408,9 +408,7 @@ export function parseDirectFileHost(
       return;
     }
 
-    const fullUrl = href.startsWith('http')
-      ? href
-      : new URL(href, pageUrl).toString();
+    const fullUrl = safeResolveUrl(href, pageUrl);
 
     // Check if it matches direct file types
     const isDirectFile =
@@ -434,9 +432,7 @@ export function parseDirectFileHost(
       const $form = $(el);
       const action = $form.attr('action') || '';
       if (action.includes('download') || action.includes('file')) {
-        directLink = action.startsWith('http')
-          ? action
-          : new URL(action, pageUrl).toString();
+        directLink = safeResolveUrl(action, pageUrl);
         return false;
       }
     });

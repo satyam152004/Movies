@@ -533,6 +533,13 @@ function App(): React.JSX.Element {
             handleToggleWatchlist(catalogItemRepresentation)
           }
           isLoading={isDetailLoading}
+          activeTab={activeTab}
+          onNavigateTab={tab => {
+            navigateTo({
+              screen: 'main',
+              activeTab: tab,
+            });
+          }}
         />
       );
     }

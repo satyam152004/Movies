@@ -17,6 +17,7 @@ interface MovieCardProps {
   item: CatalogItem;
   onPress: () => void;
   width?: number;
+  rating?: number;
   onWatchlistPress?: () => void;
   isWatchlisted?: boolean;
 }
@@ -25,10 +26,12 @@ export const MovieCard: React.FC<MovieCardProps> = ({
   item,
   onPress,
   width,
+  rating,
   onWatchlistPress,
   isWatchlisted,
 }) => {
   const displayTitle = formatDisplayTitle(item.title);
+  const effectiveRating = rating !== undefined && rating > 0 ? rating : item.rating;
 
   return (
     <TouchableOpacity
@@ -62,10 +65,12 @@ export const MovieCard: React.FC<MovieCardProps> = ({
         )}
 
         <View style={styles.badgeRow}>
-          {item.rating !== undefined && item.rating > 0 && (
+          {effectiveRating !== undefined && effectiveRating > 0 && (
             <View style={[styles.badgeItem, styles.badgeRating]}>
-              <Icon name="star" size={8} color="#FBBF24" style={{marginRight: 2}} />
-              <Text style={[styles.badgeText, {color: '#FBBF24', fontSize: 7.5}]}>{item.rating.toFixed(1)}</Text>
+              <Icon name="star" size={9} color="#FBBF24" style={{marginRight: 2}} />
+              <Text style={[styles.badgeText, {color: '#FBBF24', fontSize: 8.5, fontWeight: '700'}]}>
+                {effectiveRating.toFixed(1)}
+              </Text>
             </View>
           )}
           {item.resolution === '2160p' && (

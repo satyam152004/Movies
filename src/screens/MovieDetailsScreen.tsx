@@ -33,6 +33,7 @@ import {MovieDownloads} from '../components/movie/MovieDownloads';
 import {MovieGallery} from '../components/movie/MovieGallery';
 import {MovieRecommendations} from '../components/movie/MovieRecommendations';
 import {MovieSkeleton} from '../components/movie/MovieSkeleton';
+import {TrailerPlayerModal, ActiveTab} from '../components/media/TrailerPlayerModal';
 
 import {MovieDetail, DownloadLink, CatalogItem} from '../data/models';
 import {ScraperService} from '../services/scraper.service';
@@ -50,6 +51,8 @@ interface MovieDetailsScreenProps {
   onSelectItem?: (item: CatalogItem) => void;
   onRetryLoad?: () => void;
   childBackHandlerRef?: React.MutableRefObject<(() => boolean) | null>;
+  activeTab?: ActiveTab;
+  onNavigateTab?: (tab: ActiveTab) => void;
 }
 
 export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
@@ -62,6 +65,8 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   onSelectItem,
   onRetryLoad,
   childBackHandlerRef,
+  activeTab,
+  onNavigateTab,
 }) => {
   // Scraper State Preservation & Downloads Visibility
   const [isDownloadsVisible, setIsDownloadsVisible] = useState<boolean>(false);
@@ -101,6 +106,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   const [preservedSize, setPreservedSize] = useState<string>('Unknown Size');
 
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
+  const [isTrailerVisible, setIsTrailerVisible] = useState<boolean>(false);
   const galleryFlatListRef = useRef<FlatList>(null);
   const [allCatalogItems, setAllCatalogItems] = useState<CatalogItem[]>([]);
   const [renderRecommendations, setRenderRecommendations] = useState(false);
@@ -213,7 +219,13 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           return true;
         }
 
-        // C. Downloads bottom sheet
+        // C. Trailer player modal
+        if (isTrailerVisible) {
+          setIsTrailerVisible(false);
+          return true;
+        }
+
+        // D. Downloads bottom sheet
         if (isDownloadsVisible) {
           setIsDownloadsVisible(false);
           return true;
@@ -232,6 +244,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
     childBackHandlerRef,
     interactiveUrl,
     galleryIndex,
+    isTrailerVisible,
     isDownloadsVisible,
     handleClose,
   ]);
@@ -701,6 +714,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           isWatchlisted={isWatchlisted}
           onToggleWatchlist={onToggleWatchlist || (() => {})}
           onDownloadPress={() => setIsDownloadsVisible(true)}
+          onTrailerPress={() => setIsTrailerVisible(true)}
         />
 
         {/* Cast listing (Horizontal Scroll) */}
@@ -867,41 +881,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
             />
           )}
 
-          {/* Left Nav Arrow */}
-          {galleryIndex !== null && galleryIndex > 0 && (
-            <TouchableOpacity
-              style={[styles.galleryNavBtn, styles.galleryNavLeft]}
-              onPress={() => {
-                const prevIndex = galleryIndex - 1;
-                setGalleryIndex(prevIndex);
-                galleryFlatListRef.current?.scrollToIndex({
-                  index: prevIndex,
-                  animated: true,
-                });
-              }}
-              activeOpacity={0.7}>
-              <Icon name="chevron-back" size={24} color="#FFFFFF" />
-            </TouchableOpacity>
-          )}
 
-          {/* Right Nav Arrow */}
-          {galleryIndex !== null &&
-            movie.screenshots &&
-            galleryIndex < movie.screenshots.length - 1 && (
-              <TouchableOpacity
-                style={[styles.galleryNavBtn, styles.galleryNavRight]}
-                onPress={() => {
-                  const nextIndex = galleryIndex + 1;
-                  setGalleryIndex(nextIndex);
-                  galleryFlatListRef.current?.scrollToIndex({
-                    index: nextIndex,
-                    animated: true,
-                  });
-                }}
-                activeOpacity={0.7}>
-                <Icon name="chevron-forward" size={24} color="#FFFFFF" />
-              </TouchableOpacity>
-            )}
         </View>
       </Modal>
 
@@ -1014,6 +994,27 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           ) : null}
         </SafeAreaView>
       </Modal>
+
+      {/* Embedded In-App Trailer Player Modal */}
+      <TrailerPlayerModal
+        visible={isTrailerVisible}
+        trailerKey={movie.trailerKey}
+        movieTitle={movie.title}
+        storyline={movie.storyline}
+        quality={movie.quality}
+        runtime={movie.runtime}
+        isWatchlisted={isWatchlisted}
+        onClose={() => setIsTrailerVisible(false)}
+        onWatchlistPress={onToggleWatchlist}
+        onDownloadPress={() => {
+          setIsDownloadsVisible(true);
+        }}
+        activeTab={activeTab}
+        onNavigateTab={tab => {
+          setIsTrailerVisible(false);
+          onNavigateTab?.(tab);
+        }}
+      />
     </View>
   );
 };

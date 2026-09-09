@@ -1,6 +1,16 @@
 import * as cheerio from 'cheerio';
 import {CatalogItem} from '../model/movie.model';
 
+function safeResolveUrl(url: string, baseUrl: string): string {
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://')) {
+    return url;
+  }
+  const cleanBase = baseUrl.replace(/\/$/, '');
+  const cleanPath = url.startsWith('/') ? url : `/${url}`;
+  return `${cleanBase}${cleanPath}`;
+}
+
 /**
  * Parses catalog/listing page HTML to extract movie cards and pagination links
  */
@@ -19,8 +29,8 @@ export function parseCatalog(
       $el.find('figure a').attr('href') ||
       $el.find('figcaption a').attr('href') ||
       '';
-    if (url && !url.startsWith('http')) {
-      url = new URL(url, baseUrl).toString();
+    if (url) {
+      url = safeResolveUrl(url, baseUrl);
     }
 
     // Get Title
@@ -39,8 +49,8 @@ export function parseCatalog(
       $img.attr('src') ||
       '';
 
-    if (imageUrl && !imageUrl.startsWith('http')) {
-      imageUrl = new URL(imageUrl, baseUrl).toString();
+    if (imageUrl) {
+      imageUrl = safeResolveUrl(imageUrl, baseUrl);
     }
 
     if (url && title) {
@@ -91,9 +101,7 @@ export function parseCatalog(
   if ($nextBtn.length) {
     const href = $nextBtn.attr('href');
     if (href) {
-      nextPageUrl = href.startsWith('http')
-        ? href
-        : new URL(href, baseUrl).toString();
+      nextPageUrl = safeResolveUrl(href, baseUrl);
     }
   }
 

@@ -6,6 +6,7 @@ import {
   Animated,
   TouchableWithoutFeedback,
   Share,
+  ActivityIndicator,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import {movieTheme} from './theme';
@@ -17,16 +18,19 @@ interface MovieActionButtonsProps {
   isWatchlisted: boolean;
   onToggleWatchlist: () => void;
   onDownloadPress: () => void;
+  onTrailerPress?: () => void;
 }
 
 const ScalePressable: React.FC<{
   onPress?: () => void;
+  disabled?: boolean;
   style?: any;
   children: React.ReactNode;
-}> = ({onPress, style, children}) => {
+}> = ({onPress, disabled, style, children}) => {
   const scale = useRef(new Animated.Value(1)).current;
 
   const handlePressIn = () => {
+    if (disabled) return;
     Animated.spring(scale, {
       toValue: 0.95,
       useNativeDriver: true,
@@ -34,6 +38,7 @@ const ScalePressable: React.FC<{
   };
 
   const handlePressOut = () => {
+    if (disabled) return;
     Animated.spring(scale, {
       toValue: 1,
       friction: 4,
@@ -44,7 +49,7 @@ const ScalePressable: React.FC<{
 
   return (
     <TouchableWithoutFeedback
-      onPress={onPress}
+      onPress={disabled ? undefined : onPress}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}>
       <Animated.View style={[{transform: [{scale}]}, style]}>
@@ -59,6 +64,7 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
   isWatchlisted,
   onToggleWatchlist,
   onDownloadPress,
+  onTrailerPress,
 }) => {
   const handleShare = async () => {
     try {
@@ -70,6 +76,9 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
       console.log('Error sharing:', error);
     }
   };
+
+  const isTrailerLoading = !!movie.enrichmentPending;
+  const hasTrailer = !!movie.trailerKey;
 
   return (
     <View style={styles.container}>
@@ -107,6 +116,39 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
             <Text style={styles.downloadButtonText}>Download</Text>
           </ScalePressable>
         )}
+
+        {/* Trailer Button with 3 states */}
+        <ScalePressable
+          onPress={hasTrailer ? onTrailerPress : undefined}
+          disabled={isTrailerLoading || !hasTrailer}
+          style={[
+            styles.largeButton,
+            styles.outlineButton,
+            !isTrailerLoading && !hasTrailer && {opacity: 0.4},
+          ]}>
+          {isTrailerLoading ? (
+            <ActivityIndicator
+              size="small"
+              color={movieTheme.colors.primary}
+              style={styles.btnIconSpacing}
+            />
+          ) : (
+            <Icon
+              name="play-circle-outline"
+              size={20}
+              color={hasTrailer ? '#38bdf8' : movieTheme.colors.text}
+              style={styles.btnIconSpacing}
+            />
+          )}
+          <Text
+            style={[
+              styles.buttonText,
+              hasTrailer && {color: '#38bdf8'},
+              !isTrailerLoading && !hasTrailer && {color: movieTheme.colors.secondary},
+            ]}>
+            Trailer
+          </Text>
+        </ScalePressable>
 
         <ScalePressable
           onPress={handleShare}
