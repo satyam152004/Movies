@@ -1,14 +1,9 @@
 import * as cheerio from 'cheerio';
 import {CatalogItem} from '../model/movie.model';
+import {resolveRelativeUrl} from '../utils/url';
 
 function safeResolveUrl(url: string, baseUrl: string): string {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    return url;
-  }
-  const cleanBase = baseUrl.replace(/\/$/, '');
-  const cleanPath = url.startsWith('/') ? url : `/${url}`;
-  return `${cleanBase}${cleanPath}`;
+  return resolveRelativeUrl(url, baseUrl);
 }
 
 /**

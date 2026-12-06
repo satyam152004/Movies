@@ -15,6 +15,8 @@ export class InventoryIdeaStrategy implements BaseStrategy {
       lower.includes('gadgetsweb') ||
       lower.includes('homelane') ||
       lower.includes('greenmountmotors') ||
+      lower.includes('greenmotors') ||
+      lower.includes('/homelander') ||
       lower.includes('mediator')
     );
   }
@@ -43,10 +45,16 @@ export class InventoryIdeaStrategy implements BaseStrategy {
       lowerBody.includes('mediator') ||
       lowerBody.includes('click on continue') ||
       lowerBody.includes('click to continue') ||
+      lowerBody.includes('please wait') ||
       lowerBody.includes('gadgetsweb') ||
       lowerBody.includes('homelan') ||
-      lowerBody.includes('greenmount')
+      lowerBody.includes('greenmount') ||
+      lowerBody.includes('greenmotors')
     ) {
+      const hasActionPrompt =
+        /get\s*links?/i.test(bodyText) ||
+        /click\s*(?:on|to)?\s*continue/i.test(bodyText);
+
       const timerMatch =
         bodyText.match(
           /\b([1-9]\d?)\s*(?:s|sec|second|seconds)\s*(?:remaining|left|wait)?\b/i,
@@ -57,16 +65,19 @@ export class InventoryIdeaStrategy implements BaseStrategy {
 
       const seconds = timerMatch ? parseInt(timerMatch[1], 10) : null;
       if (
-        seconds !== null &&
-        seconds > 0 &&
-        seconds <= 60 &&
-        /please wait|generating|timer|wait/i.test(bodyText) &&
-        !/get\s*links?/i.test(bodyText)
+        !hasActionPrompt &&
+        ((seconds !== null &&
+          seconds > 0 &&
+          seconds <= 60 &&
+          /please wait|generating|timer|wait/i.test(bodyText)) ||
+          /please\s*wait|generating\s*link|verifying/i.test(bodyText))
       ) {
         return {
           type: 'MEDIATOR_WAITING_TIMER',
           confidence: 0.95,
-          details: `InventoryIdea countdown timer: ${seconds}s remaining`,
+          details: seconds
+            ? `InventoryIdea countdown timer: ${seconds}s remaining`
+            : 'InventoryIdea countdown/wait in progress',
         };
       }
 

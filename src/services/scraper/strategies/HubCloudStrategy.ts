@@ -25,12 +25,28 @@ export class HubCloudStrategy implements BaseStrategy {
     const lowerTitle = title.toLowerCase();
     const lowerBody = bodyText.toLowerCase();
 
+    if (
+      lowerTitle.includes('something went wrong') ||
+      lowerBody.includes('something went wrong') ||
+      lowerTitle.includes('file not found') ||
+      lowerBody.includes('file not found') ||
+      lowerBody.includes('link has been deleted') ||
+      lowerBody.includes('link expired')
+    ) {
+      return {
+        type: 'FAILED',
+        confidence: 0.95,
+        details: `Download host returned error page: "${title || 'Something went wrong'}"`,
+      };
+    }
+
     // Check if we are on a mirror/download links page
     const hasDownloadLinks =
       html.includes('/download.php') ||
       html.includes('pixeldrain') ||
       html.includes('mega.nz') ||
       html.includes('cloudflarestorage.com') ||
+      html.includes('video-downloads.googleusercontent.com') ||
       html.includes('drive.google.com') ||
       session.currentUrl.includes('link=http') ||
       html.includes('link=http');

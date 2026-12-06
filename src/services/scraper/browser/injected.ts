@@ -10,6 +10,49 @@ export function getInjectedBeforeContentLoadedScript(): string {
 
       console.log("[SCRAPER_AGENT] Injected browser agent successfully.");
 
+      window.__isLikelyAdUrl__ = function(rawUrl) {
+        if (!rawUrl || typeof rawUrl !== 'string') return false;
+        var lower = rawUrl.toLowerCase();
+        if (
+          lower.indexOf('operasetup') !== -1 ||
+          lower.indexOf('opera_setup') !== -1 ||
+          lower.indexOf('opera-setup') !== -1 ||
+          /\\.(bin|exe|msi|apk|bat|cmd|scr)(\\?|#|$)/i.test(lower)
+        ) {
+          return true;
+        }
+        var trusted = [
+          'hdhub', 'hubcloud', 'hubcdn', 'hubdrive', 'inventoryidea',
+          'gadgetsweb', 'cryptonewz', 'homelane', 'greenmountmotors', 'greenmotors',
+          'gamerxyt', 'pixeldrain', 'googleusercontent.com', 'drive.google.com',
+          'mega.nz', '.r2.dev', 'cloudflarestorage.com', 'storage.googleapis.com',
+          'backblazeb2.com', 's3.amazonaws.com', 'gofile', 'mediafire',
+          'krakenfiles', '1fichier', 'buzzheavier', 'bzzhr', 'filepress', 'gdflix', 'gdtot', 'vcloud', 'vikingfile', 'filesdl', 'fastcloud'
+        ];
+        for (var i = 0; i < trusted.length; i++) {
+          if (lower.indexOf(trusted[i]) !== -1) return false;
+        }
+        if (lower.indexOf('clickid=') !== -1 || lower.indexOf('affid=') !== -1 || lower.indexOf('aff_id=') !== -1 || lower.indexOf('utm_medium=affiliate') !== -1 || lower.indexOf('zoneid=') !== -1 || lower.indexOf('bannerid=') !== -1) {
+          return true;
+        }
+        var pathMatch = rawUrl.match(/^https?:\\/\\/[^/?#]+(\\/[A-Za-z0-9%+/=]{45,})$/);
+        if (pathMatch) {
+          return true;
+        }
+        var adDomains = [
+          'xm.com', '1xbet', '4rabet', 'parimatch', 'melbet', 'mostbet',
+          'betway', 'stake.com', 'stake.dk', 'popads.', 'popcash.', 'propellerads',
+          'adsterra', 'exoclick', 'trafficjunky', 'juicyads', 'monetag',
+          'clickadu', 'hilltopads', 'acscdn', 'alwingulla', 'galaksion',
+          'evadav', 'tsyndicate', 'realsrv', 'doubleclick.', 'googlesyndication.',
+          'adservice.', 'mgid.com', 'taboola.com', 'outbrain.com', 'werefilledwit.', 'opera.com'
+        ];
+        for (var j = 0; j < adDomains.length; j++) {
+          if (lower.indexOf(adDomains[j]) !== -1) return true;
+        }
+        return false;
+      };
+
       // Active AJAX tracking for network-idle detection
       window.__activeAjaxCount__ = 0;
       
@@ -124,21 +167,29 @@ export function getInjectedBeforeContentLoadedScript(): string {
         return originalSetTimeout(wrappedHandler, timeout);
       };
 
-      // API Redirect interception
+      // API Redirect interception (blocking popunder/affiliate ads)
       const originalOpen = window.open;
       window.open = function(url, target, features) {
+        if (!url || (window.__isLikelyAdUrl__ && window.__isLikelyAdUrl__(url))) {
+          console.log('[SCRAPER_AGENT] Blocked ad popup window.open: ' + (url || 'empty'));
+          return null;
+        }
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'REDIRECT_ATTEMPT',
           url: url || '',
           timestamp: Date.now(),
           method: 'window.open'
         }));
-        if (url) window.location.href = url;
+        window.location.href = url;
         return null;
       };
 
       const originalAssign = window.location.assign;
       window.location.assign = function(url) {
+        if (window.__isLikelyAdUrl__ && window.__isLikelyAdUrl__(url)) {
+          console.log('[SCRAPER_AGENT] Blocked ad location.assign: ' + url);
+          return;
+        }
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'REDIRECT_ATTEMPT',
           url: url || '',
@@ -150,6 +201,10 @@ export function getInjectedBeforeContentLoadedScript(): string {
 
       const originalReplace = window.location.replace;
       window.location.replace = function(url) {
+        if (window.__isLikelyAdUrl__ && window.__isLikelyAdUrl__(url)) {
+          console.log('[SCRAPER_AGENT] Blocked ad location.replace: ' + url);
+          return;
+        }
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'REDIRECT_ATTEMPT',
           url: url || '',
@@ -290,11 +345,44 @@ export function getAgentCommandAPI(): string {
           }
         },
 
-        findCandidates: function() {
+        getDomPath: function(node) {
+          const parts = [];
+          let current = node;
+          while (
+            current &&
+            current.nodeType === Node.ELEMENT_NODE &&
+            current !== document.body &&
+            current !== document.documentElement
+          ) {
+            const tag = current.tagName.toLowerCase();
+            let index = 1;
+            let sibling = current.previousElementSibling;
+            while (sibling) {
+              if (sibling.tagName && sibling.tagName.toLowerCase() === tag) {
+                index++;
+              }
+              sibling = sibling.previousElementSibling;
+            }
+            parts.unshift(tag + '[' + index + ']');
+            if (current.parentElement) {
+              current = current.parentElement;
+            } else if (current.parentNode && current.parentNode.host) {
+              parts.unshift('shadow');
+              current = current.parentNode.host;
+            } else {
+              break;
+            }
+          }
+          return parts.join('>');
+        },
+
+        _scanCandidates: function() {
+          const self = this;
           const candidates = [];
           const candidateLogs = [];
+          const nodesByLabel = Object.create(null);
           const priorities = [
-            { score: 120, regex: /get\s*links?/i },
+            { score: 120, regex: /get\\s*links?/i },
             { score: 100, regex: /continue|proceed/i },
             { score: 90, regex: /verify|captcha|confirm|human/i },
             { score: 80, regex: /next/i },
@@ -327,9 +415,20 @@ export function getAgentCommandAPI(): string {
                   const rect = node.getBoundingClientRect();
                   const visible = rect.width > 0 && rect.height > 0 && style && style.display !== 'none' && style.visibility !== 'hidden';
                   const disabled = node.disabled || node.classList.contains('disabled') || node.getAttribute('aria-disabled') === 'true' || (style && style.pointerEvents === 'none');
-                  const text = (node.textContent || node.value || '').trim().replace(/\s+/g, ' ');
+                  const inChrome = node.closest && node.closest('header, nav, footer, .navbar, .footer, .logo') !== null;
+                  let text = (node.textContent || node.value || '').trim().replace(/\\s+/g, ' ');
+                  if (!text && tagName === 'a' && node.querySelector) {
+                    const imgEl = node.querySelector('img');
+                    if (imgEl) {
+                      text = (imgEl.getAttribute('alt') || imgEl.getAttribute('title') || '').trim().replace(/\\s+/g, ' ');
+                    }
+                  }
 
-                  if (!visible) {
+                  if (inChrome) {
+                    if (isInteractive && text) {
+                      candidateLogs.push({ tagName, text, accepted: false, reason: 'Skipped navigation/header/footer chrome element' });
+                    }
+                  } else if (!visible) {
                     if (isInteractive && text) {
                       candidateLogs.push({ tagName, text, accepted: false, reason: 'Element is not visible or has zero size' });
                     }
@@ -352,8 +451,8 @@ export function getAgentCommandAPI(): string {
                       candidateLogs.push({ tagName, text: text.substring(0, 30) + '...', accepted: false, reason: 'Skipped non-interactive tag (plain div/p/span without click handler or pointer cursor)' });
                     } else {
                       let cleanLink = true;
+                      const href = tagName === 'a' ? (node.getAttribute('href') || '') : '';
                       if (tagName === 'a') {
-                        const href = node.getAttribute('href') || '';
                         if (/ad-|popads|propeller|clicktrack|promo/i.test(href)) {
                           cleanLink = false;
                           candidateLogs.push({ tagName, text, accepted: false, reason: 'Link matches ad patterns: ' + href });
@@ -361,7 +460,9 @@ export function getAgentCommandAPI(): string {
                       }
 
                       if (cleanLink) {
-                        const uniqueLabel = [tagName, text.substring(0, 20), Math.round(rect.top), Math.round(rect.left)].join('_');
+                        const safeText = text.substring(0, 20).replace(/_/g, ' ');
+                        const domPath = self.getDomPath(node);
+                        const uniqueLabel = [tagName, safeText, domPath].join('_');
                         let score = 0;
                         let matchedRegex = '';
                         
@@ -380,7 +481,7 @@ export function getAgentCommandAPI(): string {
                           }
                         }
                         
-                        if (/please wait\s*\d+|generating link\b|wait\s*\d+\s*s/i.test(text)) {
+                        if (/please wait\\s*\\d+|generating link\\b|wait\\s*\\d+\\s*s/i.test(text)) {
                           score = 0;
                           candidateLogs.push({ tagName, text, accepted: false, reason: 'Element is in waiting/countdown state' });
                         }
@@ -394,9 +495,11 @@ export function getAgentCommandAPI(): string {
                         }
 
                         if (score > 0) {
+                          nodesByLabel[uniqueLabel] = node;
                           candidates.push({
                             tagName: tagName,
                             text: text,
+                            href: href,
                             label: uniqueLabel,
                             score: score,
                             rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
@@ -438,7 +541,12 @@ export function getAgentCommandAPI(): string {
           if (document.body) scan(document.body);
           
           console.log("[SCRAPER_AGENT] Candidate evaluation log: " + JSON.stringify(candidateLogs));
-          return { candidates, logs: candidateLogs };
+          return { candidates, logs: candidateLogs, nodesByLabel };
+        },
+
+        findCandidates: function() {
+          const res = this._scanCandidates();
+          return { candidates: res.candidates, logs: res.logs };
         },
 
         getCompactSnapshot: function() {
@@ -455,7 +563,7 @@ export function getAgentCommandAPI(): string {
               const rect = el.getBoundingClientRect();
               if (rect.width > 0 && rect.height > 0) {
                 const tag = el.tagName.toLowerCase();
-                const text = (el.textContent || el.value || '').trim().replace(/\s+/g, ' ');
+                const text = (el.textContent || el.value || '').trim().replace(/\\s+/g, ' ');
                 
                 if (tag === 'button' || (tag === 'input' && ['button', 'submit'].includes(el.type))) {
                   snapshot.visibleButtons.push({ text, type: el.type, rect: { x: rect.left, y: rect.top } });
@@ -483,33 +591,20 @@ export function getAgentCommandAPI(): string {
             }));
 
             if (cmd.type === 'CLICK') {
-              const result = this.findCandidates();
-              const target = result.candidates.find(c => c.label === cmd.selector);
-              if (target) {
-                let nodeToClick = null;
-                function locate(node) {
-                  if (nodeToClick) return;
-                  if (node.nodeType === Node.ELEMENT_NODE) {
-                    const rect = node.getBoundingClientRect();
-                    const text = (node.textContent || node.value || '').trim().replace(/\s+/g, ' ');
-                    const uniqueLabel = [node.tagName.toLowerCase(), text.substring(0, 20), Math.round(rect.top), Math.round(rect.left)].join('_');
-                    if (uniqueLabel === cmd.selector) {
-                      nodeToClick = node;
-                      return;
-                    }
-                    if (node.shadowRoot) locate(node.shadowRoot);
-                    if (node.tagName.toLowerCase() === 'iframe') {
-                      try {
-                        if (node.contentDocument) locate(node.contentDocument.body || node.contentDocument.documentElement);
-                      } catch(e) {}
-                    }
-                  }
-                  for (let child of node.childNodes) {
-                    locate(child);
-                  }
+              const result = this._scanCandidates();
+              let target = result.candidates.find(c => c.label === cmd.selector);
+              if (!target && cmd.text) {
+                const wantText = cmd.text.trim().replace(/\\s+/g, ' ').toLowerCase();
+                const textMatches = result.candidates.filter(c => {
+                  const candText = (c.text || '').trim().replace(/\\s+/g, ' ').toLowerCase();
+                  return candText === wantText && (!cmd.tagName || c.tagName === cmd.tagName);
+                });
+                if (textMatches.length > 0) {
+                  target = (cmd.href ? textMatches.find(c => c.href === cmd.href) : null) || textMatches[0];
                 }
-                locate(document.body);
-                if (nodeToClick) {
+              }
+              const nodeToClick = target ? result.nodesByLabel[target.label] : null;
+              if (target && nodeToClick) {
                   // Normalize target="_blank" to "_self" so react-native-webview navigates in-place
                   if (nodeToClick.tagName && nodeToClick.tagName.toLowerCase() === 'a') {
                     if (nodeToClick.getAttribute('target') === '_blank') {
@@ -517,12 +612,16 @@ export function getAgentCommandAPI(): string {
                     }
                   }
 
-                  // Override window.open temporarily to navigate current frame
+                  // Override window.open temporarily: drop popunder ads and JS-button popups
                   const origWindowOpen = window.open;
+                  const candHref = (nodeToClick.getAttribute && (nodeToClick.getAttribute('href') || '').trim().toLowerCase()) || '';
+                  const isJsButton = !candHref || candHref === '#' || candHref.indexOf('javascript:') === 0;
                   window.open = function(url) {
-                    if (url) {
-                      window.location.href = url;
+                    if (!url || isJsButton || (window.__isLikelyAdUrl__ && window.__isLikelyAdUrl__(url))) {
+                      console.log('[SCRAPER_AGENT] Blocked popup window.open during click: ' + (url || 'empty'));
+                      return null;
                     }
+                    window.location.href = url;
                     return window;
                   };
 
@@ -532,7 +631,7 @@ export function getAgentCommandAPI(): string {
                   window.ReactNativeWebView.postMessage(JSON.stringify({
                     type: 'LOG',
                     logType: 'info',
-                    message: '[SCRAPER_AGENT] Executing click (' + cmdId + ') on: "' + target.text + '" selector=' + cmd.selector
+                    message: '[SCRAPER_AGENT] Executing click (' + cmdId + ') on: "' + target.text + '" selector=' + target.label
                   }));
                   
                   const opts = { bubbles: true, cancelable: true, view: window };
@@ -570,12 +669,20 @@ export function getAgentCommandAPI(): string {
                     commandId: cmdId
                   }));
                   return true;
-                }
               }
               window.ReactNativeWebView.postMessage(JSON.stringify({
                 type: 'LOG',
                 logType: 'warn',
                 message: '[SCRAPER_AGENT] Failed to find target node (' + cmdId + ') for selector: ' + cmd.selector
+              }));
+              window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'CLICK_FAILED',
+                url: window.location.href,
+                timestamp: Date.now(),
+                buttonSelector: cmd.selector,
+                buttonText: cmd.text || '',
+                commandId: cmdId,
+                reason: 'target_not_found'
               }));
               return false;
             } else if (cmd.type === 'SCROLL') {

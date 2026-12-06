@@ -8,6 +8,7 @@ import {
 } from '../services/scraper.types';
 import {getInjectedBeforeContentLoadedScript} from '../services/scraper/browser/injected';
 import {ScraperEngine} from '../services/scraper/engine/ScraperEngine';
+import {isLikelyAdUrl} from '../utils/url';
 
 export const HiddenWebView: React.FC = () => {
   const [activeUrl, setActiveUrl] = useState<string | null>(null);
@@ -25,6 +26,31 @@ export const HiddenWebView: React.FC = () => {
   useEffect(() => {
     // Register trigger callback with the service
     scraper.registerWebViewTrigger((request, onCompleted) => {
+      if (scraper.isDirectFileUrl(request.url)) {
+        scraper.log(
+          `[HiddenWebView] Direct download URL detected before launch; skipping WebView: ${request.url}`,
+          'success',
+        );
+        onCompleted({
+          html: '',
+          finalUrl: request.url,
+          pageType: 'SUCCESS',
+          redirectCount: 0,
+          clickCount: 0,
+          mirrorCount: 1,
+          duration: 0,
+          history: [],
+          diagnostics: {
+            visitedUrls: [request.url],
+            detectedStrategies: [],
+            stateTransitions: ['SUCCESS'],
+            warnings: [],
+          },
+          mirrors: [{label: 'Direct Download', url: request.url}],
+        });
+        return;
+      }
+
       // Initialize active session refs
       sessionRequestRef.current = request;
       onSessionCompletedRef.current = onCompleted;
@@ -80,7 +106,7 @@ export const HiddenWebView: React.FC = () => {
   };
 
   const handleSessionFailure = (reason: string) => {
-    scraper.log(`FAILURE: ${reason}`, 'error');
+    scraper.log(`FAILURE: ${reason}`, 'warn');
     if (scraperEngineRef.current) {
       scraperEngineRef.current.stopSession(reason);
     } else {
@@ -121,7 +147,7 @@ export const HiddenWebView: React.FC = () => {
   }) => {
     scraper.log(
       `WebView HTTP status error: Code ${errorDetail.statusCode}`,
-      'error',
+      'warn',
     );
 
     terminateSession(null, {
@@ -177,18 +203,85 @@ export const HiddenWebView: React.FC = () => {
         setSupportMultipleWindows={false}
         onOpenWindow={(syntheticEvent: any) => {
           const {targetUrl} = syntheticEvent.nativeEvent || {};
-          if (targetUrl && webViewRef.current) {
+          if (!targetUrl) {
+            return;
+          }
+          if (isLikelyAdUrl(targetUrl)) {
+            console.warn(
+              '[ScraperEngine] Blocked ad/affiliate popup window:',
+              targetUrl,
+            );
+            return;
+          }
+          if (webViewRef.current) {
             console.log(
               '[ScraperEngine] Popup window requested; redirecting main frame to:',
               targetUrl,
             );
             webViewRef.current.injectJavaScript(
-              `window.location.href = "${targetUrl}"; true;`,
+              `window.location.href = ${JSON.stringify(targetUrl)}; true;`,
             );
           }
         }}
         startInLoadingState={true}
         mixContentMode="always"
+        onShouldStartLoadWithRequest={(request: any) => {
+          const reqUrl = String(request?.url || '');
+          if (
+            !reqUrl ||
+            reqUrl === 'about:blank' ||
+            reqUrl.startsWith('data:') ||
+            reqUrl.startsWith('blob:')
+          ) {
+            return true;
+          }
+
+          if (!/^https?:\/\//i.test(reqUrl)) {
+            const scheme = reqUrl.split(':')[0] || 'unknown';
+            console.warn(
+              '[ScraperEngine] Blocked non-HTTP URL scheme in WebView:',
+              reqUrl,
+            );
+            handleSessionFailure(`Unsupported URL scheme blocked: ${scheme}://`);
+            return false;
+          }
+
+          if (isLikelyAdUrl(reqUrl)) {
+            console.warn(
+              '[ScraperEngine] Blocked ad/affiliate navigation in WebView:',
+              reqUrl,
+            );
+            return false;
+          }
+
+          if (scraper.isDirectFileUrl(reqUrl) && scraperEngineRef.current) {
+            scraper.log(
+              `[ScraperEngine] Intercepted direct file navigation: ${reqUrl}`,
+              'success',
+            );
+            scraperEngineRef.current.handleDirectFileCaptured(reqUrl);
+            return false;
+          }
+
+          return true;
+        }}
+        onFileDownload={(syntheticEvent: any) => {
+          const downloadUrl = syntheticEvent?.nativeEvent?.downloadUrl;
+          if (downloadUrl && isLikelyAdUrl(downloadUrl)) {
+            console.warn(
+              '[ScraperEngine] Ignored ad/binary download in WebView:',
+              downloadUrl,
+            );
+            return;
+          }
+          if (downloadUrl && scraperEngineRef.current) {
+            scraper.log(
+              `[ScraperEngine] Captured file download from WebView: ${downloadUrl}`,
+              'success',
+            );
+            scraperEngineRef.current.handleDirectFileCaptured(downloadUrl);
+          }
+        }}
         onLoadStart={({nativeEvent}: any) => {
           if (scraperEngineRef.current) {
             scraperEngineRef.current.handleWebViewLoadStart(
@@ -225,7 +318,7 @@ export const HiddenWebView: React.FC = () => {
           }
         }}
         onError={(err: any) => {
-          console.error('[ScraperEngine] WebView error:', err.nativeEvent);
+          console.warn('[ScraperEngine] WebView error:', err.nativeEvent);
           if (scraperEngineRef.current) {
             scraperEngineRef.current.handleWebViewError(err.nativeEvent);
           } else {

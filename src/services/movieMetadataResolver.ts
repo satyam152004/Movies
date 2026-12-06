@@ -29,6 +29,7 @@ interface ResolvedMetadata {
   collectionId?: number;
   collectionName?: string;
   backdropUrl?: string;
+  trailerKey?: string;
   unmatched?: boolean;
 }
 
@@ -144,6 +145,7 @@ export class MovieMetadataResolver {
                     collectionId,
                     collectionName,
                     backdropUrl,
+                    trailerKey: tmdb.extractTrailerKey(searchDetails.videos?.results),
                   };
 
                   // Cache the result
@@ -183,6 +185,7 @@ export class MovieMetadataResolver {
               collectionId: meta.collectionId,
               collectionName: meta.collectionName,
               backdropUrl: meta.backdropUrl,
+              trailerKey: meta.trailerKey,
             };
           }
         } catch (err) {
@@ -332,10 +335,12 @@ export class MovieMetadataResolver {
                 ? `https://image.tmdb.org/t/p/w780${details.backdrop_path}`
                 : undefined;
               const genres = details.genres ? details.genres.map((g: any) => g.name) : [];
+              const trailerKey = tmdb.extractTrailerKey(details.videos?.results);
               enriched = {
                 ...enriched,
                 genres,
                 backdropUrl,
+                trailerKey,
                 collectionId: details.belongs_to_collection?.id || undefined,
                 collectionName: details.belongs_to_collection?.name || undefined,
               };

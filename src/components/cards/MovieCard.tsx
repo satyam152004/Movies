@@ -22,7 +22,7 @@ interface MovieCardProps {
   isWatchlisted?: boolean;
 }
 
-export const MovieCard: React.FC<MovieCardProps> = ({
+export const MovieCard: React.FC<MovieCardProps> = React.memo(({
   item,
   onPress,
   width,
@@ -118,7 +118,7 @@ export const MovieCard: React.FC<MovieCardProps> = ({
       </View>
     </TouchableOpacity>
   );
-};
+});
 
 const styles = StyleSheet.create({
   card: {

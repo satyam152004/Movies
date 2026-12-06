@@ -1,14 +1,9 @@
 import * as cheerio from 'cheerio';
 import {MovieDetail, DownloadLink} from '../model/movie.model';
+import {parseUrl, getUrlHostname, resolveRelativeUrl} from '../utils/url';
 
 function safeResolveUrl(url: string, baseUrl: string): string {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    return url;
-  }
-  const cleanBase = baseUrl ? baseUrl.replace(/\/$/, '') : '';
-  const cleanPath = url.startsWith('/') ? url : `/${url}`;
-  return `${cleanBase}${cleanPath}`;
+  return resolveRelativeUrl(url, baseUrl);
 }
 
 /**
@@ -143,25 +138,98 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
   }
 
   // 7. Screenshots
-  const screenshots: string[] = [];
-  pageBody.find('img').each((_, el) => {
-    const src = $(el).attr('src');
-    if (src) {
-      const isScreenshot =
-        src.includes('.th.') ||
-        src.includes('catimages.co') ||
-        src.includes('imgshare.info') ||
-        src.includes('screenshot');
-      const isNotPoster = src !== imageUrl && !src.includes('joinwhatsapp');
+  const explicitScreenshots: string[] = [];
+  const fallbackScreenshots: string[] = [];
+  const excludedContainerSelector =
+    '.thumb, .related, .related-posts, .post-navigation, .nav-links, .comments, #comments, .sidebar, aside, header, footer, nav, figcaption';
+  const nonScreenshotUrlOrAltPattern =
+    /whatsapp|telegram|t\.me|join[-_ ]?(?:us|now|group|channel)|promo|banner|logo|icon|emoji|smiley|avatar|how[-_ ]?to[-_ ]?download|download[-_ ]?(?:now|here|button|app)|imdb|placeholder|spinner|loading|wp-includes|wp-content\/themes/i;
+  const screenshotHostPattern =
+    /\.th\.|catimages|imgshare|imgbb|ibb\.co|postimg|imgbox|pixhost|imagevenue|fastpic|imgur|screenshot/i;
 
-      if (isScreenshot || (isNotPoster && screenshots.length < 6)) {
-        const fullUrl = safeResolveUrl(src, pageUrl);
-        if (!screenshots.includes(fullUrl)) {
-          screenshots.push(fullUrl);
-        }
+  pageBody.find('img').each((_, el) => {
+    const $img = $(el);
+    if ($img.closest(excludedContainerSelector).length > 0) {
+      return;
+    }
+
+    const parentHref = ($img.closest('a').attr('href') || '').toLowerCase();
+    if (
+      parentHref.includes('whatsapp.com') ||
+      parentHref.includes('t.me') ||
+      parentHref.includes('telegram.') ||
+      parentHref.includes('how-to-download') ||
+      parentHref.includes('instagram.com') ||
+      parentHref.includes('facebook.com')
+    ) {
+      return;
+    }
+
+    const rawSrc =
+      $img.attr('data-src') ||
+      $img.attr('data-lazy-src') ||
+      $img.attr('data-original') ||
+      $img.attr('src') ||
+      '';
+    if (!rawSrc || rawSrc.startsWith('data:')) {
+      return;
+    }
+
+    const fullUrl = safeResolveUrl(rawSrc, pageUrl);
+    if (!fullUrl || fullUrl === imageUrl) {
+      return;
+    }
+
+    const lowerUrl = fullUrl.toLowerCase();
+    if (lowerUrl.endsWith('.svg') || lowerUrl.endsWith('.gif')) {
+      return;
+    }
+
+    const cls = ($img.attr('class') || '').toLowerCase();
+    const alt = $img.attr('alt') || '';
+    const titleAttr = $img.attr('title') || '';
+    if (
+      cls.includes('smiley') ||
+      cls.includes('emoji') ||
+      cls.includes('avatar') ||
+      cls.includes('logo')
+    ) {
+      return;
+    }
+
+    if (
+      nonScreenshotUrlOrAltPattern.test(lowerUrl) ||
+      nonScreenshotUrlOrAltPattern.test(alt) ||
+      nonScreenshotUrlOrAltPattern.test(titleAttr)
+    ) {
+      return;
+    }
+
+    const widthAttr = parseInt($img.attr('width') || '', 10);
+    const heightAttr = parseInt($img.attr('height') || '', 10);
+    if (
+      (!Number.isNaN(widthAttr) && widthAttr > 0 && widthAttr < 80) ||
+      (!Number.isNaN(heightAttr) && heightAttr > 0 && heightAttr < 80)
+    ) {
+      return;
+    }
+
+    if (screenshotHostPattern.test(lowerUrl)) {
+      if (!explicitScreenshots.includes(fullUrl)) {
+        explicitScreenshots.push(fullUrl);
       }
+    } else if (
+      fallbackScreenshots.length < 6 &&
+      !fallbackScreenshots.includes(fullUrl)
+    ) {
+      fallbackScreenshots.push(fullUrl);
     }
   });
+
+  const screenshots =
+    explicitScreenshots.length > 0
+      ? explicitScreenshots.slice(0, 10)
+      : fallbackScreenshots;
 
   // 8. Download & Watch Links
   const downloadLinks: DownloadLink[] = [];
@@ -178,6 +246,7 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
     const isExcludedUrl =
       href.includes('whatsapp.com') ||
       href.includes('t.me') ||
+      href.includes('telegram.') ||
       href.includes('how-to-download') ||
       href.includes('/category/') ||
       href.includes('disclaimer') ||
@@ -187,7 +256,31 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
       return;
     }
 
+    // Skip links inside related posts, thumbnails, navigation, sidebars, or comments
+    if (
+      $link.closest(
+        '.thumb, .related, .related-posts, .post-navigation, .nav-links, .comments, #comments, .sidebar, aside, header, footer, nav, figure, figcaption',
+      ).length > 0
+    ) {
+      return;
+    }
+
     const fullUrl = safeResolveUrl(href, pageUrl);
+    if (!fullUrl || downloadLinks.some(l => l.url === fullUrl)) {
+      return;
+    }
+
+    // Skip same-host WordPress post permalinks (e.g. related/similar movie links)
+    const linkHost = getUrlHostname(fullUrl);
+    const pageHost = getUrlHostname(pageUrl);
+    const looksLikeDownloadEndpoint =
+      /\/(dl|download|file|go|redirect)\b|\.(mkv|mp4|avi|zip|rar)\b|\?(r|link|url|id)=/i.test(
+        fullUrl,
+      );
+    if (linkHost && pageHost && linkHost === pageHost && !looksLikeDownloadEndpoint) {
+      return;
+    }
+
     const cleanLabel = label
       .replace(/[\n\t]/g, ' ')
       .replace(/\s+/g, ' ')
@@ -201,13 +294,18 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
       ) || /hubcdn|hubdrive|gadgetsweb|hdstream/i.test(fullUrl);
 
     if (isDownload || isWatch) {
-      // Determine resolution
+      // Determine normalized resolution
       const resMatch = cleanLabel.match(/(480p|720p|1080p|2160p|4K)/i);
-      const resolution = resMatch ? resMatch[0] : undefined;
+      let resolution = resMatch ? resMatch[0] : undefined;
+      if (resolution) {
+        const lowerRes = resolution.toLowerCase();
+        resolution =
+          lowerRes === '2160p' || lowerRes === '4k' ? '4K' : lowerRes;
+      }
 
       // Determine size
       const sizeMatch = cleanLabel.match(/(\d+(?:\.\d+)?\s*(?:MB|GB))/i);
-      const size = sizeMatch ? sizeMatch[0] : undefined;
+      const size = sizeMatch ? sizeMatch[0].replace(/\s+/g, ' ').trim() : undefined;
 
       downloadLinks.push({
         label: cleanLabel || 'Download Link',
@@ -236,6 +334,57 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
   };
 }
 
+function isExcludedMirrorLink(
+  fullUrl: string,
+  text: string,
+  $el: cheerio.Cheerio<any>,
+): boolean {
+  if (
+    $el.closest('header, nav, footer, .navbar, .footer, .logo').length > 0
+  ) {
+    return true;
+  }
+
+  const lower = fullUrl.toLowerCase();
+  if (
+    lower.includes('hubcloud.fans') ||
+    lower.includes('/tg/go') ||
+    lower.startsWith('tg:') ||
+    lower.startsWith('whatsapp:') ||
+    lower.startsWith('intent:') ||
+    lower.startsWith('market:') ||
+    lower.includes('/drive/admin') ||
+    lower.includes('/page/') ||
+    lower.includes('privacy-policy') ||
+    lower.includes('terms-conditions') ||
+    lower.includes('/login') ||
+    lower.includes('/register') ||
+    lower.includes('/dmca') ||
+    lower.includes('/contact') ||
+    lower.includes('t.me/') ||
+    lower.includes('telegram.me') ||
+    lower.includes('telegram.org') ||
+    lower.includes('telegram.dog') ||
+    lower.includes('re=telegram') ||
+    lower.includes('whatsapp.com') ||
+    lower.includes('how-to-download') ||
+    /\btelegram\b|tutorial|how to/i.test(text)
+  ) {
+    return true;
+  }
+
+  const parsed = parseUrl(fullUrl);
+  if (
+    parsed &&
+    (parsed.pathname === '/' || parsed.pathname === '') &&
+    !parsed.search
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Parses a download redirect portal page (e.g. hubdrive) to extract final direct download mirrors
  */
@@ -255,39 +404,32 @@ export function parseDownloadPage(
       return;
     }
 
-    // Filter out common layout, rules, and privacy paths
-    if (
-      href.includes('/page/') ||
-      href.includes('privacy-policy') ||
-      href.includes('terms-conditions') ||
-      href === 'https://hubdrive.tips'
-    ) {
+    const fullUrl = safeResolveUrl(href, pageUrl);
+    if (!fullUrl || isExcludedMirrorLink(fullUrl, text, $el)) {
       return;
     }
 
-    const fullUrl = safeResolveUrl(href, pageUrl);
-
-    // Exclude promo/tutorial links
-    const isPromo =
-      href.includes('t.me/') ||
-      href.includes('telegram.me') ||
-      href.includes('telegram.org') ||
-      /tutorial|how to/i.test(text);
-
     // Look for target download platforms or button texts
     const isTargetLink =
-      (href.includes('hubcloud') ||
-        href.includes('drive.google.com') ||
-        href.includes('mega.nz') ||
-        href.includes('pixeldrain.com') ||
-        href.includes('gadgetsweb') ||
-        href.includes('greenmountmotors') ||
-        href.includes('homelane') ||
-        href.includes('cloudflarestorage') ||
-        /download|server|gdrive|direct|hubcloud|mega|pixeldrain|drive|gdtot|get link|fast|speed|mirror|file/i.test(
-          text,
-        )) &&
-      !isPromo;
+      href.includes('hubcloud') ||
+      href.includes('hubdrive') ||
+      href.includes('hubcdn') ||
+      href.includes('hblinks') ||
+      href.includes('gdflix') ||
+      href.includes('filepress') ||
+      href.includes('vcloud') ||
+      href.includes('gofile.io') ||
+      href.includes('drive.google.com') ||
+      href.includes('mega.nz') ||
+      href.includes('pixeldrain.') ||
+      href.includes('gadgetsweb') ||
+      href.includes('greenmountmotors') ||
+      href.includes('greenmotors') ||
+      href.includes('homelane') ||
+      href.includes('cloudflarestorage') ||
+      /download|server|gdrive|direct|hubcloud|hubdrive|gdflix|mega|pixeldrain|drive|gdtot|get link|fast|speed|mirror|file/i.test(
+        text,
+      );
 
     if (isTargetLink && !links.some(l => l.url === fullUrl)) {
       links.push({
@@ -335,38 +477,67 @@ export function parseDirectDownloadPage(
       return;
     }
 
-    // Filter layout/navigation elements
-    const isExcluded =
-      href.includes('hubcloud.fans') ||
-      href.includes('/drive/admin') ||
-      href.includes('t.me/') ||
-      href.includes('telegram.me') ||
-      href.includes('telegram.org') ||
-      href.includes('telegram.dog') ||
-      href.includes('how-to-download') ||
-      /tutorial|how to/i.test(text);
-
-    if (isExcluded) {
+    if (
+      $el.is('[disabled], [aria-disabled="true"]') ||
+      /\bdisabled\b/i.test($el.attr('class') || '')
+    ) {
       return;
     }
 
     const fullUrl = safeResolveUrl(href, pageUrl);
+    if (!fullUrl || isExcludedMirrorLink(fullUrl, text, $el)) {
+      return;
+    }
 
-    // Direct download matching
+    // Direct download or link-protector mirror matching (including image buttons)
+    const $img = $el.find('img').first();
+    const imgHint = [
+      $img.attr('alt') || '',
+      $img.attr('title') || '',
+      $img.attr('src') || '',
+    ]
+      .join(' ')
+      .trim();
+    const lowerFullUrl = fullUrl.toLowerCase();
+    const combinedText = `${text} ${imgHint}`.trim();
     const isDirect =
-      /download/i.test(text) ||
-      /direct/i.test(text) ||
-      /fsl/i.test(text) ||
-      /pixel/i.test(text) ||
-      /server/i.test(text) ||
-      /buzz/i.test(text) ||
+      /download|direct|fsl|pixel|server|buzz|hubcloud|hubdrive|gdflix|gdtot|filepress|vcloud|gofile|mega|mediafire|viking|fastcloud/i.test(
+        combinedText,
+      ) ||
       href.includes('/download.php') ||
-      fullUrl.includes('drive.google.com/uc') ||
+      lowerFullUrl.includes('drive.google.com/uc') ||
+      lowerFullUrl.includes('video-downloads.googleusercontent.com') ||
+      lowerFullUrl.includes('.r2.dev') ||
+      lowerFullUrl.includes('cloudflarestorage.com') ||
+      lowerFullUrl.includes('pixeldrain.') ||
+      lowerFullUrl.includes('hubcloud') ||
+      lowerFullUrl.includes('hubcdn') ||
+      lowerFullUrl.includes('hubdrive') ||
+      lowerFullUrl.includes('gdflix') ||
+      lowerFullUrl.includes('gdtot') ||
+      lowerFullUrl.includes('filepress') ||
+      lowerFullUrl.includes('vcloud') ||
+      lowerFullUrl.includes('gofile.io') ||
+      lowerFullUrl.includes('mega.nz') ||
+      lowerFullUrl.includes('mediafire.com') ||
+      lowerFullUrl.includes('vikingfile') ||
+      lowerFullUrl.includes('filesdl') ||
+      lowerFullUrl.includes('fastcloud') ||
+      lowerFullUrl.includes('buzzheavier') ||
+      lowerFullUrl.includes('bzzhr') ||
       /mkv|mp4|avi|zip/i.test(href);
 
     if (isDirect && !links.some(l => l.url === fullUrl)) {
+      const cleanAlt = ($img.attr('alt') || $img.attr('title') || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const hostLabel = getUrlHostname(fullUrl);
       links.push({
-        label: text.replace(/\s+/g, ' ').trim() || 'Direct Download Link',
+        label:
+          text.replace(/\s+/g, ' ').trim() ||
+          cleanAlt ||
+          hostLabel ||
+          'Direct Download Link',
         url: fullUrl,
       });
     }

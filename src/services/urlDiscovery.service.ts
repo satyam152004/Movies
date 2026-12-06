@@ -32,12 +32,8 @@ export class UrlDiscoveryService {
    * Helper to extract the base URL (protocol + host)
    */
   private getBaseUrl(url: string): string {
-    try {
-      const parsed = new URL(url);
-      return `${parsed.protocol}//${parsed.host}`;
-    } catch (e) {
-      return url;
-    }
+    const match = url.match(/^(https?:\/\/[^/?#]+)/i);
+    return match ? match[1] : url;
   }
 
   /**

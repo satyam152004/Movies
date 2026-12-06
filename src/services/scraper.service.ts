@@ -10,6 +10,7 @@ import {
 } from './detail.parser';
 import { CatalogItem, MovieDetail } from '../model/movie.model';
 import { ScraperSessionRequest, ScraperSessionResult } from './scraper.types';
+import { getUrlHostname } from '../utils/url';
 
 export type LogType = 'info' | 'warn' | 'error' | 'success';
 export type LogCallback = (message: string, type: LogType) => void;
@@ -407,6 +408,20 @@ export class ScraperService {
           );
         }
 
+        if (statusCode === 404 || statusCode === 410) {
+          this.log(
+            `Source not found: HTTP ${statusCode} for ${url.substring(0, 55)}`,
+            'warn',
+          );
+          throw new ScraperError(
+            'HTTP_NOT_FOUND',
+            `Source not found (HTTP ${statusCode})`,
+            false,
+            statusCode,
+            url,
+          );
+        }
+
         this.log(`Attempt ${attempt} failed: ${err.message}`, 'warn');
 
         if (attempt === retries) {
@@ -436,15 +451,17 @@ export class ScraperService {
     }
 
     const lowerUrl = url.toLowerCase();
+    const host = getUrlHostname(url);
 
-    // 1. Check known storage hosts which always serve direct downloads
+    // 1. Check known storage hosts which always serve direct downloads (match host, not query params)
     if (
-      lowerUrl.includes('cloudflarestorage.com') ||
-      lowerUrl.includes('.r2.dev') ||
-      lowerUrl.includes('r2.dev') ||
-      lowerUrl.includes('backblazeb2.com') ||
-      lowerUrl.includes('storage.googleapis.com') ||
-      lowerUrl.includes('s3.amazonaws.com') ||
+      host.includes('cloudflarestorage.com') ||
+      host.endsWith('.r2.dev') ||
+      host === 'r2.dev' ||
+      host.includes('backblazeb2.com') ||
+      host.includes('storage.googleapis.com') ||
+      host.includes('video-downloads.googleusercontent.com') ||
+      host.includes('s3.amazonaws.com') ||
       lowerUrl.includes('pixeldrain.com/api/file/')
     ) {
       return true;
@@ -633,6 +650,9 @@ export class ScraperService {
       try {
         html = await this.fetchHtmlWithRetry(url, 2, 1000);
       } catch (err: any) {
+        if (err && err.type === 'HTTP_NOT_FOUND') {
+          throw err;
+        }
         if (err && err.type === 'PORTAL_ACCESS_DENIED') {
           this.log('Axios portal access unavailable', 'warn');
           this.log('Starting dynamic WebView fallback', 'info');
@@ -784,6 +804,9 @@ export class ScraperService {
       try {
         html = await this.fetchHtmlWithRetry(url, 2, 1000);
       } catch (err: any) {
+        if (err && err.type === 'HTTP_NOT_FOUND') {
+          throw err;
+        }
         if (err && err.type === 'PORTAL_ACCESS_DENIED') {
           this.log('Axios portal access unavailable', 'warn');
           this.log('Starting dynamic WebView fallback', 'info');
@@ -853,6 +876,9 @@ export class ScraperService {
           directLinks = session.mirrors;
         }
       } catch (err: any) {
+        if (err && err.type === 'HTTP_NOT_FOUND') {
+          throw err;
+        }
         if (err && err.type === 'PORTAL_ACCESS_DENIED') {
           this.log(
             `[Scraper] Portal rejected automated request: HTTP ${err.statusCode || 403
@@ -945,6 +971,9 @@ export class ScraperService {
       try {
         html = await this.fetchHtmlWithRetry(url, 2, 1000);
       } catch (err: any) {
+        if (err && err.type === 'HTTP_NOT_FOUND') {
+          throw err;
+        }
         if (err && err.type === 'PORTAL_ACCESS_DENIED') {
           this.log('Axios portal access unavailable', 'warn');
           this.log('Starting dynamic WebView fallback', 'info');
@@ -1007,6 +1036,9 @@ export class ScraperService {
           directLink = session.mirrors[0].url;
         }
       } catch (err: any) {
+        if (err && err.type === 'HTTP_NOT_FOUND') {
+          throw err;
+        }
         if (err && err.type === 'PORTAL_ACCESS_DENIED') {
           this.log(
             `[Scraper] Portal rejected automated request: HTTP ${err.statusCode || 403

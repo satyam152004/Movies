@@ -23,6 +23,16 @@ export class EventBus {
   }
 
   public emit(event: BrowserEvent): void {
+    // Update session/state observers before specific event handlers inspect session state
+    const wildcard = this.listeners.get('*') || [];
+    wildcard.forEach(cb => {
+      try {
+        cb(event);
+      } catch (e) {
+        console.error('[EventBus] Error in wildcard listener:', e);
+      }
+    });
+
     // Notify specific type listeners
     const specific = this.listeners.get(event.type) || [];
     specific.forEach(cb => {
@@ -30,16 +40,6 @@ export class EventBus {
         cb(event);
       } catch (e) {
         console.error('[EventBus] Error in listener:', e);
-      }
-    });
-
-    // Notify wildcard listeners
-    const wildcard = this.listeners.get('*') || [];
-    wildcard.forEach(cb => {
-      try {
-        cb(event);
-      } catch (e) {
-        console.error('[EventBus] Error in wildcard listener:', e);
       }
     });
   }

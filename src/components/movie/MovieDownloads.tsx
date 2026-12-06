@@ -1,4 +1,4 @@
-import React, {useState, useEffect} from 'react';
+import React, {useState, useEffect, useMemo} from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,6 @@ import {
   TouchableWithoutFeedback,
   Dimensions,
   Animated,
-  SafeAreaView,
   ScrollView,
   Platform,
   StatusBar,
@@ -21,6 +20,35 @@ import {DownloadLink, MovieDetail} from '../../data/models';
 import {formatDisplayTitle} from '../../utils/formatDisplayTitle';
 
 const {height: SCREEN_HEIGHT} = Dimensions.get('window');
+
+const RESOLUTION_ORDER: string[] = ['480p', '720p', '1080p', '4K', 'Other'];
+
+const QUALITY_COPY: Record<
+  string,
+  {title: string; subtitle: string; recommended?: boolean}
+> = {
+  '480p': {
+    title: 'Data Saver (480p)',
+    subtitle: 'Good quality • Saves mobile data',
+  },
+  '720p': {
+    title: 'HD (720p)',
+    subtitle: 'Clear quality • Best balance & size',
+    recommended: true,
+  },
+  '1080p': {
+    title: 'Full HD (1080p)',
+    subtitle: 'Sharp picture • Larger file size',
+  },
+  '4K': {
+    title: 'Ultra HD (4K)',
+    subtitle: 'Maximum detail • Best for large screens',
+  },
+  Other: {
+    title: 'Standard Quality',
+    subtitle: 'Direct movie download',
+  },
+};
 
 interface MovieDownloadsProps {
   visible: boolean;
@@ -40,6 +68,65 @@ interface MovieDownloadsProps {
   totalCountdownSeconds?: number | null;
 }
 
+export function normalizeResolution(
+  resolution?: string,
+  label?: string,
+): string {
+  const source = `${resolution || ''} ${label || ''}`;
+  const match = source.match(/(480p|720p|1080p|2160p|4K)/i);
+  if (!match) {
+    return 'Other';
+  }
+  const val = match[1].toLowerCase();
+  if (val === '2160p' || val === '4k') {
+    return '4K';
+  }
+  return val;
+}
+
+export function parseSizeToMb(size?: string): number {
+  if (!size) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const match = size.match(/(\d+(?:\.\d+)?)\s*(GB|MB)/i);
+  if (!match) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const num = parseFloat(match[1]);
+  return match[2].toUpperCase() === 'GB' ? num * 1024 : num;
+}
+
+export function extractEpisodeLabel(label?: string): string | null {
+  if (!label) {
+    return null;
+  }
+  const rangeMatch = label.match(
+    /\b(?:EP|Episode)\s*0*(\d+)\s*[-–]\s*0*(\d+)\b/i,
+  );
+  if (rangeMatch) {
+    return `Episode ${rangeMatch[1].padStart(2, '0')}–${rangeMatch[2].padStart(
+      2,
+      '0',
+    )}`;
+  }
+  const epMatch = label.match(/\b(?:EP|Episode|E)\s*0*(\d{1,3})\b/i);
+  if (epMatch) {
+    return `Episode ${epMatch[1].padStart(2, '0')}`;
+  }
+  const partMatch = label.match(/\b(?:Part|Vol)\s*0*(\d+)\b/i);
+  if (partMatch) {
+    return `Part ${partMatch[1]}`;
+  }
+  return null;
+}
+
+export function isPackLink(link: DownloadLink): boolean {
+  const label = link.label || '';
+  return /\b(?:complete|full\s*season|all\s*episodes|zip|batch|pack)\b/i.test(
+    label,
+  );
+}
+
 export function parseLinkLabel(label: string): string[] {
   if (!label) {
     return [];
@@ -47,7 +134,6 @@ export function parseLinkLabel(label: string): string[] {
   const tags: string[] = [];
   const lower = label.toLowerCase();
 
-  // 1. Source / Rip Type
   if (lower.includes('bluray')) {
     tags.push('BluRay');
   } else if (lower.includes('web-dl') || lower.includes('webdl')) {
@@ -60,7 +146,6 @@ export function parseLinkLabel(label: string): string[] {
     tags.push('CAM');
   }
 
-  // 2. Codec and Color
   if (lower.includes('hevc') || lower.includes('x265')) {
     tags.push('HEVC');
   } else if (lower.includes('x264')) {
@@ -70,7 +155,6 @@ export function parseLinkLabel(label: string): string[] {
     tags.push('10-Bit');
   }
 
-  // 3. Audio & Language
   if (lower.includes('dual')) {
     tags.push('Dual Audio');
   } else if (lower.includes('multi')) {
@@ -81,11 +165,115 @@ export function parseLinkLabel(label: string): string[] {
     tags.push('English');
   }
 
-  if (lower.includes('line')) {
-    tags.push('LINE Audio');
+  return tags;
+}
+
+function scoreLinkQuality(link: DownloadLink): number {
+  const lower = (link.label || '').toLowerCase();
+  let score = 0;
+  if (
+    lower.includes('web-dl') ||
+    lower.includes('webdl') ||
+    lower.includes('bluray') ||
+    lower.includes('hdrip')
+  ) {
+    score += 20;
+  }
+  if (lower.includes('cam') || lower.includes('hdtc')) {
+    score -= 20;
+  }
+  if (lower.includes('hevc') || lower.includes('x265')) {
+    score += 10;
+  }
+  if (lower.includes('dual') || lower.includes('hindi')) {
+    score += 5;
+  }
+  if (link.size) {
+    score += 2;
+  }
+  return score;
+}
+
+function pickBestCandidate(links: DownloadLink[]): DownloadLink {
+  return [...links].sort((a, b) => {
+    const scoreDiff = scoreLinkQuality(b) - scoreLinkQuality(a);
+    if (scoreDiff !== 0) {
+      return scoreDiff;
+    }
+    return parseSizeToMb(a.size) - parseSizeToMb(b.size);
+  })[0];
+}
+
+/**
+ * Reduces scraped movie links down to at most ONE clean option per resolution
+ * (480p, 720p, 1080p, 4K) so users only see simple, familiar quality choices.
+ */
+export function selectPrimaryMovieOptions(
+  links: DownloadLink[],
+): DownloadLink[] {
+  const byResolution: Record<string, DownloadLink[]> = {};
+
+  for (const link of links) {
+    if (!link.url) {
+      continue;
+    }
+    const res = normalizeResolution(link.resolution, link.label);
+    if (!byResolution[res]) {
+      byResolution[res] = [];
+    }
+    byResolution[res].push(link);
   }
 
-  return tags;
+  const ordered: DownloadLink[] = [];
+  for (const res of RESOLUTION_ORDER) {
+    const group = byResolution[res];
+    if (group && group.length > 0) {
+      // Avoid showing a vague 'Other' row when standard resolutions are already present
+      if (res === 'Other' && ordered.length > 0) {
+        continue;
+      }
+      ordered.push(pickBestCandidate(group));
+    }
+  }
+
+  return ordered;
+}
+
+/**
+ * Keeps one clean option per episode (preferring the selected or best resolution).
+ */
+export function selectPrimaryEpisodeOptions(
+  links: DownloadLink[],
+  preferredResolution?: string,
+): DownloadLink[] {
+  const byEpisode: Record<string, DownloadLink[]> = {};
+
+  for (const link of links) {
+    if (!link.url) {
+      continue;
+    }
+    const ep = extractEpisodeLabel(link.label);
+    if (!ep) {
+      continue;
+    }
+    if (!byEpisode[ep]) {
+      byEpisode[ep] = [];
+    }
+    byEpisode[ep].push(link);
+  }
+
+  return Object.keys(byEpisode).map(ep => {
+    const group = byEpisode[ep];
+    if (preferredResolution) {
+      const matching = group.filter(
+        l => normalizeResolution(l.resolution, l.label) === preferredResolution,
+      );
+      if (matching.length > 0) {
+        return pickBestCandidate(matching);
+      }
+    }
+    return pickBestCandidate(group);
+  });
 }
 
 export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
@@ -106,24 +294,17 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
   totalCountdownSeconds,
 }) => {
   const [selectedLink, setSelectedLink] = useState<DownloadLink | null>(null);
+  const [seriesTab, setSeriesTab] = useState<'episodes' | 'packs'>('episodes');
+  const [episodeResFilter, setEpisodeResFilter] = useState<string>('720p');
   const slideAnim = React.useRef(new Animated.Value(SCREEN_HEIGHT)).current;
 
-  // Filter links to only show unique resolutions/labels and exclude watch links
-  const downloadLinks = (movie.downloadLinks || []).filter(
-    link => link.type === 'download',
-  );
-
-  const sampleLinks = React.useMemo(
+  const downloadLinks = useMemo(
     () =>
-      downloadLinks.filter(
-        link =>
-          link.label?.toLowerCase().includes('sample') ||
-          link.resolution?.toLowerCase().includes('sample'),
-      ),
-    [downloadLinks],
+      (movie.downloadLinks || []).filter(link => link.type === 'download'),
+    [movie.downloadLinks],
   );
 
-  const qualityLinks = React.useMemo(
+  const nonSampleLinks = useMemo(
     () =>
       downloadLinks.filter(
         link =>
@@ -133,16 +314,101 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
     [downloadLinks],
   );
 
+  const sampleLinks = useMemo(
+    () =>
+      downloadLinks.filter(
+        link =>
+          link.label?.toLowerCase().includes('sample') ||
+          link.resolution?.toLowerCase().includes('sample'),
+      ),
+    [downloadLinks],
+  );
+
+  const rawEpisodeLinks = useMemo(
+    () =>
+      nonSampleLinks.filter(
+        l => extractEpisodeLabel(l.label) !== null && !isPackLink(l),
+      ),
+    [nonSampleLinks],
+  );
+
+  const rawPackLinks = useMemo(
+    () => nonSampleLinks.filter(l => isPackLink(l)),
+    [nonSampleLinks],
+  );
+
+  const isSeries = rawEpisodeLinks.length > 0;
+  const hasSeriesTabs = rawEpisodeLinks.length > 0 && rawPackLinks.length > 0;
+
+  const episodeResolutions = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of rawEpisodeLinks) {
+      const r = normalizeResolution(l.resolution, l.label);
+      if (r !== 'Other') {
+        set.add(r);
+      }
+    }
+    return RESOLUTION_ORDER.filter(r => set.has(r));
+  }, [rawEpisodeLinks]);
+
+  const displayOptions = useMemo(() => {
+    if (isSeries) {
+      if (hasSeriesTabs && seriesTab === 'packs') {
+        return selectPrimaryMovieOptions(rawPackLinks);
+      }
+      const activeRes = episodeResolutions.includes(episodeResFilter)
+        ? episodeResFilter
+        : episodeResolutions[0];
+      return selectPrimaryEpisodeOptions(rawEpisodeLinks, activeRes);
+    }
+
+    const movieOptions = selectPrimaryMovieOptions(nonSampleLinks);
+    if (movieOptions.length > 0) {
+      return movieOptions;
+    }
+    return sampleLinks.slice(0, 1);
+  }, [
+    isSeries,
+    hasSeriesTabs,
+    seriesTab,
+    rawPackLinks,
+    rawEpisodeLinks,
+    episodeResolutions,
+    episodeResFilter,
+    nonSampleLinks,
+    sampleLinks,
+  ]);
+
+  // Default to Recommended (720p) or first option whenever sheet opens / movie changes
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+
+    if (episodeResolutions.length > 0) {
+      setEpisodeResFilter(prev =>
+        episodeResolutions.includes(prev)
+          ? prev
+          : episodeResolutions.includes('720p')
+            ? '720p'
+            : episodeResolutions[0],
+      );
+    }
+
+    setSelectedLink(prev => {
+      if (prev && displayOptions.some(o => o.url === prev.url)) {
+        return prev;
+      }
+      const preferred =
+        displayOptions.find(
+          o => normalizeResolution(o.resolution, o.label) === '720p',
+        ) || displayOptions[0];
+      return preferred || null;
+    });
+  }, [visible, movie.url, displayOptions, episodeResolutions]);
+
   useEffect(() => {
     if (visible) {
-      // Select first standard option by default if available, otherwise sample
-      if (!selectedLink) {
-        if (qualityLinks.length > 0) {
-          setSelectedLink(qualityLinks[0]);
-        } else if (sampleLinks.length > 0) {
-          setSelectedLink(sampleLinks[0]);
-        }
-      }
       Animated.spring(slideAnim, {
         toValue: 0,
         tension: 45,
@@ -156,7 +422,7 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
         useNativeDriver: true,
       }).start();
     }
-  }, [visible, qualityLinks, sampleLinks, selectedLink, slideAnim]);
+  }, [visible, slideAnim]);
 
   if (!visible) {
     return null;
@@ -179,6 +445,29 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
   };
 
   const currentStep = getProgressStep();
+
+  const getOptionPresentation = (link: DownloadLink) => {
+    const res = normalizeResolution(link.resolution, link.label);
+    const ep = extractEpisodeLabel(link.label);
+
+    if (isSeries && ep && !(hasSeriesTabs && seriesTab === 'packs')) {
+      return {
+        title: ep,
+        subtitle: res !== 'Other' ? `${res} Video Quality` : 'Standard Quality',
+        isRecommended: false,
+      };
+    }
+
+    const copy = QUALITY_COPY[res] || QUALITY_COPY.Other;
+    return {
+      title:
+        isSeries && isPackLink(link)
+          ? `Full Season (${res === 'Other' ? 'HD' : res})`
+          : copy.title,
+      subtitle: copy.subtitle,
+      isRecommended: Boolean(copy.recommended),
+    };
+  };
 
   return (
     <Modal
@@ -220,9 +509,7 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                 </Text>
               )}
 
-              {/* Steps Loader */}
               <View style={styles.stepperContainer}>
-                {/* Step 0: Preparing source */}
                 <View style={styles.stepRow}>
                   <View style={styles.iconCircle}>
                     {currentStep > 0 ? (
@@ -262,7 +549,6 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                   ]}
                 />
 
-                {/* Step 1: Resolving source */}
                 <View style={styles.stepRow}>
                   <View style={styles.iconCircle}>
                     {currentStep > 1 ? (
@@ -299,7 +585,11 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                         countdownSeconds !== null &&
                         countdownSeconds > 0 && (
                           <View style={styles.inlineTimerBadge}>
-                            <Icon name="time-outline" size={11} color="#A78BFA" />
+                            <Icon
+                              name="time-outline"
+                              size={11}
+                              color="#A78BFA"
+                            />
                             <Text style={styles.inlineTimerText}>
                               {countdownSeconds}s
                             </Text>
@@ -308,7 +598,7 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                     </View>
 
                     {currentStep === 1 && (
-                      <View style={{marginTop: 2}}>
+                      <View style={styles.stepDetailWrap}>
                         <Text style={styles.stepSubText}>
                           {resolutionStatusText
                             ? resolutionStatusText.replace(/\s*•\s*\d+s$/, '')
@@ -349,7 +639,6 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                   ]}
                 />
 
-                {/* Step 2: Downloading */}
                 <View style={styles.stepRow}>
                   <View style={styles.iconCircle}>
                     {currentStep === 2 ? (
@@ -382,96 +671,139 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                 </View>
               </View>
             </View>
-
           ) : (
-            /* QUALITY SELECTION VIEW */
-            <View style={[styles.contentContainer, {flexShrink: 1}]}>
+            /* CLEAN SINGLE-STEP QUALITY SELECTION */
+            <View style={[styles.contentContainer, styles.flexShrinkOne]}>
               <View style={styles.header}>
-                <Text style={styles.title}>Download Options</Text>
+                <View style={styles.headerTitleBlock}>
+                  <Text style={styles.title}>Download</Text>
+                  <Text style={styles.movieMeta} numberOfLines={1}>
+                    {formatDisplayTitle(movie.title)}
+                    {movie.date ? ` • ${movie.date}` : ''}
+                  </Text>
+                </View>
                 <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
                   <Icon name="close" size={22} color={movieTheme.colors.text} />
                 </TouchableOpacity>
               </View>
 
-              <ScrollView style={{flexGrow: 0, flexShrink: 1}} showsVerticalScrollIndicator={false}>
-                <View style={styles.movieHeader}>
-                  <Text style={styles.movieName} numberOfLines={1}>
-                    {formatDisplayTitle(movie.title)}
-                  </Text>
-                  <Text style={styles.movieMeta}>
-                    {movie.date || '2026'} • {movie.language || 'Multi-Audio'}
-                  </Text>
-                </View>
-
-                {/* Error Banner section if resolution fails */}
-                {/* Error card suppressed per user design request */}
-
-                {/* Sample / Preview section */}
-                {sampleLinks.length > 0 && (
-                  <View style={styles.sampleSection}>
-                    <Text style={styles.labelTitle}>Preview / Sample</Text>
-                    {sampleLinks.map((link, idx) => {
-                      const isSelected = selectedLink?.url === link.url;
-                      return (
+              <ScrollView
+                style={styles.scrollBody}
+                showsVerticalScrollIndicator={false}>
+                {Boolean(error) && (
+                  <View style={styles.errorContainer}>
+                    <View style={styles.errorHeader}>
+                      <View style={styles.errorTitleRow}>
+                        <Icon name="alert-circle" size={16} color="#FC8181" />
+                        <Text style={styles.errorTitle}>
+                          Unable to prepare download
+                        </Text>
+                      </View>
+                      {onClearError && (
                         <TouchableOpacity
-                          key={`sample-${idx}`}
-                          style={[
-                            styles.optionCard,
-                            styles.sampleCard,
-                            isSelected && styles.optionCardSelected,
-                          ]}
-                          onPress={() => setSelectedLink(link)}
-                          activeOpacity={0.8}>
-                          <View style={styles.radioWrapper}>
-                            <Icon
-                              name={
-                                isSelected
-                                  ? 'radio-button-on'
-                                  : 'radio-button-off'
-                              }
-                              size={20}
-                              color={
-                                isSelected
-                                  ? movieTheme.colors.primary
-                                  : 'rgba(255, 255, 255, 0.2)'
-                              }
-                            />
-                          </View>
-                          <View style={styles.optionDetails}>
-                            <Text style={styles.optionResolution}>
-                              ↓ Download Sample Video
-                            </Text>
-                            <Text style={styles.optionSubText}>
-                              {link.size
-                                ? `${link.size} • Test download quality`
-                                : 'Test download quality'}
-                            </Text>
-                          </View>
+                          onPress={onClearError}
+                          style={styles.errorCloseBtn}>
+                          <Icon name="close" size={16} color="#B4B4B8" />
                         </TouchableOpacity>
-                      );
-                    })}
+                      )}
+                    </View>
+                    <Text style={styles.errorMessage}>{error}</Text>
+                    {onRetry && (
+                      <TouchableOpacity
+                        style={styles.retryBtn}
+                        onPress={onRetry}
+                        activeOpacity={0.8}>
+                        <Text style={styles.retryText}>Retry</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 )}
 
-                {/* Quality options section */}
-                <Text style={styles.labelTitle}>Video Quality</Text>
-                {qualityLinks.length === 0 ? (
+                {/* Series Switcher only if both episodes and season packs exist */}
+                {hasSeriesTabs && (
+                  <View style={styles.seriesTabs}>
+                    <TouchableOpacity
+                      style={[
+                        styles.seriesTabBtn,
+                        seriesTab === 'episodes' && styles.seriesTabBtnActive,
+                      ]}
+                      onPress={() => setSeriesTab('episodes')}
+                      activeOpacity={0.8}>
+                      <Text
+                        style={[
+                          styles.seriesTabText,
+                          seriesTab === 'episodes' &&
+                            styles.seriesTabTextActive,
+                        ]}>
+                        Episodes
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[
+                        styles.seriesTabBtn,
+                        seriesTab === 'packs' && styles.seriesTabBtnActive,
+                      ]}
+                      onPress={() => setSeriesTab('packs')}
+                      activeOpacity={0.8}>
+                      <Text
+                        style={[
+                          styles.seriesTabText,
+                          seriesTab === 'packs' && styles.seriesTabTextActive,
+                        ]}>
+                        Full Season
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {/* Compact resolution selector only for series episodes */}
+                {isSeries &&
+                  seriesTab === 'episodes' &&
+                  episodeResolutions.length > 1 && (
+                    <View style={styles.seriesResRow}>
+                      {episodeResolutions.map(res => {
+                        const active = res === episodeResFilter;
+                        return (
+                          <TouchableOpacity
+                            key={res}
+                            style={[
+                              styles.seriesResChip,
+                              active && styles.seriesResChipActive,
+                            ]}
+                            onPress={() => setEpisodeResFilter(res)}
+                            activeOpacity={0.8}>
+                            <Text
+                              style={[
+                                styles.seriesResText,
+                                active && styles.seriesResTextActive,
+                              ]}>
+                              {res}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  )}
+
+                <Text style={styles.labelTitle}>
+                  {isSeries && seriesTab === 'episodes'
+                    ? 'CHOOSE EPISODE'
+                    : 'CHOOSE QUALITY'}
+                </Text>
+
+                {displayOptions.length === 0 ? (
                   <Text style={styles.noLinksText}>
-                    No video qualities available for this title.
+                    No download options available for this title.
                   </Text>
                 ) : (
                   <View style={styles.optionsList}>
-                    {qualityLinks.map((link, idx) => {
+                    {displayOptions.map((link, idx) => {
                       const isSelected = selectedLink?.url === link.url;
-
-                      // Parse real label metadata without inventing any new details
-                      const tags = parseLinkLabel(link.label);
-                      const extraInfo =
-                        tags.length > 0 ? ` • ${tags.join(' • ')}` : '';
+                      const info = getOptionPresentation(link);
 
                       return (
                         <TouchableOpacity
-                          key={idx}
+                          key={`${link.url}-${idx}`}
                           style={[
                             styles.optionCard,
                             isSelected && styles.optionCardSelected,
@@ -489,22 +821,41 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                               color={
                                 isSelected
                                   ? movieTheme.colors.primary
-                                  : 'rgba(255, 255, 255, 0.2)'
+                                  : 'rgba(255, 255, 255, 0.25)'
                               }
                             />
                           </View>
+
                           <View style={styles.optionDetails}>
                             <View style={styles.optionTitleRow}>
-                              <Text style={styles.optionResolution}>
-                                {link.resolution || 'Standard Resolution'}
+                              <Text
+                                style={styles.optionResolution}
+                                numberOfLines={1}>
+                                {info.title}
                               </Text>
+                              {info.isRecommended &&
+                                displayOptions.length > 1 && (
+                                  <View style={styles.recBadge}>
+                                    <Text style={styles.recBadgeText}>
+                                      Recommended
+                                    </Text>
+                                  </View>
+                                )}
                             </View>
-                            <Text style={styles.optionSubText}>
-                              {link.size
-                                ? `${link.size}${extraInfo}`
-                                : `High Speed Download${extraInfo}`}
+                            <Text style={styles.optionSubText} numberOfLines={1}>
+                              {info.subtitle}
                             </Text>
                           </View>
+
+                          {link.size && (
+                            <Text
+                              style={[
+                                styles.sizeText,
+                                isSelected && styles.sizeTextSelected,
+                              ]}>
+                              {link.size}
+                            </Text>
+                          )}
                         </TouchableOpacity>
                       );
                     })}
@@ -512,37 +863,28 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                 )}
               </ScrollView>
 
-              {selectedLink && (
-                <View style={styles.summaryRow}>
-                  <Text style={styles.summaryLabel}>Total Download Size</Text>
-                  <Text style={styles.summaryValue}>
-                    {selectedLink.size || 'Unknown Size'}
+              <View style={styles.footerBlock}>
+                <TouchableOpacity
+                  style={[
+                    styles.downloadBtn,
+                    !selectedLink && styles.downloadBtnDisabled,
+                  ]}
+                  disabled={!selectedLink}
+                  onPress={handleConfirmDownload}
+                  activeOpacity={0.8}>
+                  <Icon
+                    name="arrow-down-outline"
+                    size={20}
+                    color="#FFFFFF"
+                    style={styles.downloadIcon}
+                  />
+                  <Text style={styles.downloadBtnText}>
+                    {selectedLink?.size
+                      ? `Download • ${selectedLink.size}`
+                      : 'Download'}
                   </Text>
-                </View>
-              )}
-
-              <TouchableOpacity
-                style={[
-                  styles.downloadBtn,
-                  !selectedLink && styles.downloadBtnDisabled,
-                ]}
-                disabled={!selectedLink}
-                onPress={handleConfirmDownload}
-                activeOpacity={0.8}>
-                {isAnyResolving ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <>
-                    <Icon
-                      name="arrow-down-outline"
-                      size={20}
-                      color="#FFFFFF"
-                      style={{marginRight: 6}}
-                    />
-                    <Text style={styles.downloadBtnText}>Start Download</Text>
-                  </>
-                )}
-              </TouchableOpacity>
+                </TouchableOpacity>
+              </View>
             </View>
           )}
         </Animated.View>
@@ -566,9 +908,12 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     borderWidth: 1,
     borderColor: '#272C38',
-    paddingBottom: Platform.OS === 'ios' ? 34 : 24,
+    paddingBottom: Platform.OS === 'ios' ? 34 : 20,
     paddingHorizontal: 20,
-    maxHeight: SCREEN_HEIGHT - (Platform.OS === 'android' ? (StatusBar.currentHeight || 24) : 44) - 20,
+    maxHeight:
+      SCREEN_HEIGHT -
+      (Platform.OS === 'android' ? StatusBar.currentHeight || 24 : 44) -
+      20,
   },
   dragIndicator: {
     width: 36,
@@ -577,62 +922,104 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     alignSelf: 'center',
     marginTop: 10,
-    marginBottom: 12,
+    marginBottom: 8,
   },
   contentContainer: {
-    paddingTop: 10,
+    paddingTop: 6,
+  },
+  flexShrinkOne: {
+    flexShrink: 1,
+  },
+  scrollBody: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
+    alignItems: 'flex-start',
+    marginBottom: 14,
+  },
+  headerTitleBlock: {
+    flex: 1,
+    paddingRight: 12,
   },
   title: {
     ...typography.tokens.h3,
-
-    
     fontWeight: movieTheme.typography.weights.bold,
     color: movieTheme.colors.text,
   },
   closeBtn: {
     padding: 4,
   },
-  movieHeader: {
-    marginBottom: 20,
-  },
-  movieName: {
-    ...typography.tokens.bodyMedium,
-
-    
-    fontWeight: movieTheme.typography.weights.bold,
-    color: movieTheme.colors.text,
-    marginBottom: 4,
-  },
   movieMeta: {
     ...typography.tokens.caption,
-
-    
     color: movieTheme.colors.secondary,
+    marginTop: 2,
+  },
+  seriesTabs: {
+    flexDirection: 'row',
+    backgroundColor: '#161922',
+    borderWidth: 1,
+    borderColor: '#272C38',
+    borderRadius: 12,
+    padding: 4,
+    marginBottom: 12,
+    gap: 6,
+  },
+  seriesTabBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 9,
+    alignItems: 'center',
+  },
+  seriesTabBtnActive: {
+    backgroundColor: movieTheme.colors.primary,
+  },
+  seriesTabText: {
+    ...typography.tokens.caption,
+    fontWeight: '700',
+    color: movieTheme.colors.secondary,
+  },
+  seriesTabTextActive: {
+    color: '#FFFFFF',
+  },
+  seriesResRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  seriesResChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: '#161922',
+    borderWidth: 1,
+    borderColor: '#272C38',
+  },
+  seriesResChipActive: {
+    borderColor: movieTheme.colors.primary,
+    backgroundColor: 'rgba(139, 92, 246, 0.14)',
+  },
+  seriesResText: {
+    ...typography.tokens.caption,
+    fontWeight: '700',
+    color: movieTheme.colors.secondary,
+  },
+  seriesResTextActive: {
+    color: '#FFFFFF',
   },
   labelTitle: {
     ...typography.tokens.caption,
     fontSize: 11,
     fontWeight: movieTheme.typography.weights.bold,
     color: '#70798A',
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
     marginBottom: 10,
-  },
-  sampleSection: {
-    marginBottom: 16,
-  },
-  sampleCard: {
-    backgroundColor: '#13151D',
-    borderColor: 'rgba(139, 92, 246, 0.2)',
   },
   optionsList: {
     gap: 10,
-    marginBottom: 20,
+    marginBottom: 16,
   },
   optionCard: {
     flexDirection: 'row',
@@ -641,79 +1028,65 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#272C38',
     borderRadius: movieTheme.radius.card,
-    padding: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
   },
   optionCardSelected: {
     borderColor: movieTheme.colors.primary,
-    backgroundColor: 'rgba(139, 92, 246, 0.04)',
+    backgroundColor: 'rgba(139, 92, 246, 0.08)',
   },
   radioWrapper: {
-    marginRight: 14,
+    marginRight: 12,
   },
   optionDetails: {
     flex: 1,
-    gap: 2,
-  },
-  optionResolution: {
-    ...typography.tokens.button,
-
-    
-    fontWeight: movieTheme.typography.weights.bold,
-    color: movieTheme.colors.text,
-  },
-  optionSubText: {
-    ...typography.tokens.caption,
-    fontSize: 11,
-
-    
-    color: movieTheme.colors.secondary,
-  },
-  noLinksText: {
-    color: movieTheme.colors.secondary,
-    textAlign: 'center',
-    marginVertical: 20,
+    gap: 3,
+    paddingRight: 10,
   },
   optionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 8,
     flexWrap: 'wrap',
-    gap: 6,
+  },
+  optionResolution: {
+    ...typography.tokens.button,
+    fontWeight: movieTheme.typography.weights.bold,
+    color: movieTheme.colors.text,
   },
   recBadge: {
-    backgroundColor: 'rgba(144, 97, 249, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(144, 97, 249, 0.25)',
-    borderRadius: 4,
+    backgroundColor: 'rgba(139, 92, 246, 0.18)',
+    borderRadius: 6,
     paddingVertical: 2,
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
   },
   recBadgeText: {
-    color: movieTheme.colors.primary,
-    ...typography.tokens.label,
+    color: '#C4B5FD',
+    fontSize: 10,
+    fontWeight: '700',
   },
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.05)',
-    marginBottom: 20,
-  },
-  summaryLabel: {
-    ...typography.tokens.secondary,
-
-    
+  optionSubText: {
+    ...typography.tokens.caption,
+    fontSize: 12,
     color: movieTheme.colors.secondary,
   },
-  summaryValue: {
-    ...typography.tokens.body,
-
-    
-    fontWeight: movieTheme.typography.weights.bold,
-    color: movieTheme.colors.primary,
+  sizeText: {
+    ...typography.tokens.button,
+    fontWeight: '700',
+    color: movieTheme.colors.secondary,
+  },
+  sizeTextSelected: {
+    color: '#C4B5FD',
+  },
+  noLinksText: {
+    color: movieTheme.colors.secondary,
+    textAlign: 'center',
+    marginVertical: 24,
+  },
+  footerBlock: {
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.06)',
   },
   downloadBtn: {
     height: 48,
@@ -726,11 +1099,12 @@ const styles = StyleSheet.create({
   downloadBtnDisabled: {
     opacity: 0.5,
   },
+  downloadIcon: {
+    marginRight: 6,
+  },
   downloadBtnText: {
     ...typography.tokens.button,
-
     color: '#FFFFFF',
-    
     fontWeight: movieTheme.typography.weights.bold,
   },
   /* PREPARING STATE STYLES */
@@ -740,16 +1114,12 @@ const styles = StyleSheet.create({
   },
   preparingTitle: {
     ...typography.tokens.h3,
-
-    
     fontWeight: movieTheme.typography.weights.bold,
     color: movieTheme.colors.text,
     marginBottom: 8,
   },
   movieTitleText: {
     ...typography.tokens.body,
-
-    
     fontWeight: movieTheme.typography.weights.medium,
     color: movieTheme.colors.primary,
     textAlign: 'center',
@@ -757,8 +1127,6 @@ const styles = StyleSheet.create({
   },
   movieSubText: {
     ...typography.tokens.caption,
-
-    
     color: movieTheme.colors.secondary,
     marginBottom: 26,
   },
@@ -781,8 +1149,6 @@ const styles = StyleSheet.create({
   },
   stepText: {
     ...typography.tokens.secondary,
-
-    
     color: movieTheme.colors.secondary,
   },
   activeStepText: {
@@ -799,6 +1165,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  stepDetailWrap: {
+    marginTop: 2,
   },
   inlineTimerBadge: {
     flexDirection: 'row',
@@ -845,19 +1214,14 @@ const styles = StyleSheet.create({
   stepLineActive: {
     backgroundColor: movieTheme.colors.success,
   },
-  pleaseWaitText: {
-    ...typography.tokens.caption,
-    fontSize: 11,
-    color: '#70798A',
-  },
   /* ERROR STYLES */
   errorContainer: {
     backgroundColor: '#1A0E10',
     borderWidth: 1.5,
     borderColor: '#4A1D24',
     borderRadius: movieTheme.radius.card,
-    padding: 14,
-    marginBottom: 20,
+    padding: 12,
+    marginBottom: 14,
     gap: 8,
   },
   errorHeader: {
@@ -872,9 +1236,7 @@ const styles = StyleSheet.create({
   },
   errorTitle: {
     ...typography.tokens.button,
-
     color: '#FC8181',
-    
     fontWeight: '700',
   },
   errorCloseBtn: {
@@ -882,9 +1244,7 @@ const styles = StyleSheet.create({
   },
   errorMessage: {
     ...typography.tokens.caption,
-
     color: '#E5E7EB',
-    
     lineHeight: 16,
   },
   retryBtn: {
@@ -893,13 +1253,11 @@ const styles = StyleSheet.create({
     height: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
+    marginTop: 2,
   },
   retryText: {
     ...typography.tokens.caption,
-
     color: '#FFFFFF',
-    
     fontWeight: '700',
   },
 });

@@ -7,6 +7,7 @@ import { RetryManager } from './RetryManager';
 import { StrategyRegistry } from './StrategyRegistry';
 import { StateMachine } from './StateMachine';
 import { BrowserEvent, DownloadEvent } from '../models/Events';
+import { getQueryParam } from '../../../utils/url';
 import { ScraperCommand } from '../models/Commands';
 import { ScraperSessionRequest, ScraperSessionResult } from '../../scraper.types';
 
@@ -28,6 +29,7 @@ export class ScraperEngine {
   ) => void;
   private initTimeout?: ReturnType<typeof setTimeout>;
   private isActionPending = false;
+  private isClickAcknowledged = false;
   private webViewLoading = false;
   private lastStableFingerprint = '';
   private lastProcessedFingerprint = '';
@@ -146,6 +148,7 @@ export class ScraperEngine {
     }
 
     this.isActionPending = false;
+    this.isClickAcknowledged = false;
     this.activeCommandId = null;
     this.dispatchedCommandId = null;
     this.clearActionTransitionTimeout();
@@ -265,11 +268,15 @@ export class ScraperEngine {
           `[ScraperEngine] Bounded action transition timeout (10s) reached action="${actionText}" commandId=${commandId} fingerprint=${fingerprint} resetting isActionPending`,
         );
 
-        this.clickHistory.registerTimedOutAction(
-          selector,
-          actionText,
-          fingerprint,
-        );
+        if (!this.isClickAcknowledged) {
+          this.clickHistory.rollbackClick(this.session, selector, actionText);
+        } else {
+          this.clickHistory.registerTimedOutAction(
+            selector,
+            actionText,
+            fingerprint,
+          );
+        }
 
         const startTime =
           (this.session.data.diagnostics as any)?.startTime || Date.now();
@@ -318,6 +325,7 @@ export class ScraperEngine {
     );
 
     this.isActionPending = false;
+    this.isClickAcknowledged = false;
     this.webViewLoading = false;
     this.lastStableFingerprint = '';
     this.activeCommandId = null;
@@ -395,7 +403,7 @@ export class ScraperEngine {
     if (!this.session) {
       return;
     }
-    console.error('[ScraperEngine] WebView error:', nativeEvent);
+    console.warn('[ScraperEngine] WebView error:', nativeEvent);
     this.eventBus.emit({
       type: 'WEBVIEW_ERROR',
       url: nativeEvent.url || this.session.data.currentUrl,
@@ -409,6 +417,29 @@ export class ScraperEngine {
       return;
     }
     console.warn('[ScraperEngine] WebView HTTP error:', nativeEvent);
+  }
+
+  public handleDirectFileCaptured(
+    url: string,
+    label = 'Direct Download',
+  ): void {
+    if (!this.session || this.isTerminal || !url) {
+      return;
+    }
+    this.clearInitTimeout();
+    this.session.updateUrl(url);
+    this.session.addStructuredDiagnostic({
+      action: 'EXTRACT',
+      mirrors: [{label, url}],
+      html: '',
+    });
+    this.eventBus.emit({
+      type: 'SUCCESS',
+      url,
+      timestamp: Date.now(),
+      mirrors: [{label, url}],
+      html: '',
+    } as DownloadEvent);
   }
 
   public handleBrowserMessage(messageStr: string): void {
@@ -483,8 +514,10 @@ export class ScraperEngine {
     this.eventBus.clear();
     this.session = null;
     this.clearActionTransitionTimeout();
+    this.resetPendingFingerprintScan();
     this.clickHistory.clearTimedOutAction();
     this.isActionPending = false;
+    this.isClickAcknowledged = false;
     this.activeCommandId = null;
     this.dispatchedCommandId = null;
     this.pendingScans.clear();
@@ -536,6 +569,7 @@ export class ScraperEngine {
     this.eventBus.subscribe('BUTTON_CLICKED', event => {
       const btnEv = event as any;
       const commandId = this.activeCommandId;
+      this.isClickAcknowledged = true;
       const scraper =
         require('../../scraper.service').ScraperService.getInstance();
       scraper.log(
@@ -555,6 +589,36 @@ export class ScraperEngine {
           }
         }
       }, 1500);
+    });
+
+    this.eventBus.subscribe('CLICK_FAILED', event => {
+      if (!this.session || !this.isActionPending) {
+        return;
+      }
+      const btnEv = event as any;
+      const commandId = btnEv.commandId || this.activeCommandId;
+      if (this.activeCommandId && commandId !== this.activeCommandId) {
+        return;
+      }
+      const scraper =
+        require('../../scraper.service').ScraperService.getInstance();
+      scraper.log(
+        `[ActionLifecycle] CLICK_FAILED commandId=${commandId || 'unknown'} selector="${btnEv.buttonSelector || ''}" reason=${btnEv.reason || 'unknown'}; rolling back ClickHistory and rescanning.`,
+      );
+      if (btnEv.buttonSelector) {
+        this.clickHistory.rollbackClick(
+          this.session,
+          btnEv.buttonSelector,
+          btnEv.buttonText || '',
+        );
+      }
+      this.finishAction('click_target_not_found', commandId || undefined);
+      if (
+        this.session &&
+        this.session.data.currentState === 'ACTION_RUNNING'
+      ) {
+        this.session.updateState('CLASSIFYING');
+      }
     });
 
     // 1b. Direct WebView Lifecycle Event Subscribers
@@ -670,8 +734,6 @@ export class ScraperEngine {
         scraper.log(
           `[ScraperEngine] DOM changed on URL: ${currentUrl} (Fingerprint: ${currentFp})`,
         );
-        this.lastProcessedFingerprint = currentFp;
-        this.lastProcessedUrl = currentUrl;
       } else {
         scraper.log(
           `[ScraperEngine] DOM unchanged on URL: ${currentUrl} (Fingerprint: ${currentFp})`,
@@ -720,15 +782,26 @@ export class ScraperEngine {
         return;
       }
 
-      // An unchanged fingerprint must not cause a state-machine transition if state is already classified AND no actionable candidates exist.
-      // INVARIANT: If !isActionPending and candidates exist, engine MUST proceed to candidate evaluation!
+      // An unchanged fingerprint must not cause a state-machine transition if state is already classified AND no actionable candidates exist,
+      // except while loading or waiting on a countdown timer where we must classify/keep polling.
       const hasActionableCandidates = Boolean(ev.candidates && ev.candidates.length > 0);
-      if (!changed && !hasActionableCandidates && this.session.data.currentState !== 'INIT') {
+      if (
+        !changed &&
+        !hasActionableCandidates &&
+        this.session.data.currentState !== 'INIT' &&
+        this.session.data.currentState !== 'PAGE_LOADING' &&
+        this.session.data.currentState !== 'MEDIATOR_WAITING_TIMER'
+      ) {
         scraper.log(
           `[ScraperEngine] Early return in DOM_CHANGED: DOM unchanged on URL ${currentUrl} and no candidates discovered; suppressing redundant state transition.`,
         );
         return;
       }
+
+      this.lastProcessedFingerprint = currentFp;
+      this.lastProcessedUrl = currentUrl;
+
+      let classificationDetails = '';
 
       // Transition State Machine
       const nextState = this.stateMachine.transition(
@@ -747,6 +820,7 @@ export class ScraperEngine {
             html,
           );
           if (classification) {
+            classificationDetails = classification.details || '';
             scraper.log(
               `[ScraperEngine] Strategy "${strategy.name}" classified page as ${classification.type} (confidence: ${classification.confidence})`,
             );
@@ -758,23 +832,28 @@ export class ScraperEngine {
             (c: any) => c.score >= 20,
           );
           if (hasAction) {
+            classificationDetails = 'Action candidates discovered in DOM';
             return {
               type: 'MEDIATOR_READY',
               confidence: 0.7,
-              details: 'Action candidates discovered in DOM',
+              details: classificationDetails,
             };
           }
 
+          classificationDetails = 'No actionable elements found';
           return {
             type: 'MEDIATOR_IDLE',
             confidence: 0.5,
-            details: 'No actionable elements found',
+            details: classificationDetails,
           };
         },
       );
 
       scraper.log(`[ScraperEngine] State transition: -> ${nextState}`);
-      this.processDecision(nextState, ev);
+      this.processDecision(nextState, {
+        ...ev,
+        details: ev.details || classificationDetails,
+      });
     });
 
     // 4. Handle countdown events
@@ -807,7 +886,7 @@ export class ScraperEngine {
     });
 
     // 5. Handle success event
-    this.eventBus.subscribe('SUCCESS', event => {
+    this.eventBus.subscribe('SUCCESS', _event => {
       this.stopSession();
     });
 
@@ -844,10 +923,29 @@ export class ScraperEngine {
       `[ScraperEngine] Diagnostics [processDecision]: state="${state}", isActionPending=${this.isActionPending}, activeCommandId=${this.activeCommandId}, webViewLoading=${this.webViewLoading}, strategy="${strategy.name}"`,
     );
 
+    if (state === 'FAILED') {
+      const reason =
+        eventDetails.details || 'Download host returned an unavailable page';
+      scraper.log(`[ScraperEngine] Failing session immediately: ${reason}`, 'warn');
+      this.stopSession(reason);
+      return;
+    }
+
     if (state === 'MEDIATOR_WAITING_TIMER') {
       const details = eventDetails.details || '';
       const match = details.match(/(\d+)s/);
       const secs = match ? parseInt(match[1], 10) : null;
+      const timerFp =
+        eventDetails.fingerprint || this.session.data.pageFingerprint || '';
+      const timerKey = `timer_${this.session.data.currentUrl}_${timerFp}`;
+      const timerPolls = (this.fpLoopCount.get(timerKey) || 0) + 1;
+      this.fpLoopCount.set(timerKey, timerPolls);
+
+      if (timerPolls > 30) {
+        this.stopSession('Mediator countdown timed out without enabling links');
+        return;
+      }
+
       scraper.emitResolutionProgress({
         state: 'WAITING_FOR_SOURCE',
         statusText: secs ? `Link is being generated • ${secs}s` : 'Link is being generated…',
@@ -856,7 +954,7 @@ export class ScraperEngine {
       });
 
       scraper.log(
-        '[ScraperEngine] State is MEDIATOR_WAITING_TIMER. Suppressing candidate clicks while countdown timer is running.',
+        `[ScraperEngine] State is MEDIATOR_WAITING_TIMER (poll ${timerPolls}/30). Suppressing candidate clicks while countdown timer is running.`,
       );
 
       if (this.isActionPending) {
@@ -929,6 +1027,26 @@ export class ScraperEngine {
         ),
       );
 
+      // If MEDIATOR_READY has 0 candidates, retry briefly for dynamic buttons then fail fast instead of hanging 90s
+      if (candidates.length === 0) {
+        const emptyKey = `empty_${normalizedUrl}|${fp}`;
+        const emptyCount = (this.fpLoopCount.get(emptyKey) || 0) + 1;
+        this.fpLoopCount.set(emptyKey, emptyCount);
+
+        if (emptyCount <= 4) {
+          scraper.log(
+            `[ScraperEngine] MEDIATOR_READY with 0 candidates on ${normalizedUrl}. Rescanning (${emptyCount}/4)...`,
+          );
+          this.enqueueSingleFingerprintScan('idle_scan', 1500);
+          return;
+        }
+
+        this.stopSession(
+          `No actionable download controls found on ${normalizedUrl}`,
+        );
+        return;
+      }
+
       // Check if candidates exist but ALL were previously clicked
       if (candidates.length > 0 && allowedCandidates.length === 0) {
         const fpKey = `${normalizedUrl}|${fp}`;
@@ -995,7 +1113,11 @@ export class ScraperEngine {
 
         if (allowed) {
           this.isActionPending = true;
+          this.isClickAcknowledged = false;
           this.activeCommandId = cmd.id;
+          cmd.text = text;
+          cmd.tagName = tagName;
+          cmd.href = href;
           this.session.updateState('ACTION_RUNNING');
           this.startActionTransitionTimeout(
             cmd.id || 'cmd_click',
@@ -1047,19 +1169,16 @@ export class ScraperEngine {
       // Generic fallback DOM mirror extraction if strategy returned null/empty
       if (!mirrors || mirrors.length === 0) {
         mirrors = [];
-        try {
-          const u = new URL(finalUrl);
-          const linkParam =
-            u.searchParams.get('link') ||
-            u.searchParams.get('r') ||
-            u.searchParams.get('url');
-          if (linkParam && linkParam.startsWith('http')) {
-            mirrors.push({
-              label: 'Fast Download Mirror',
-              url: linkParam,
-            });
-          }
-        } catch { }
+        const linkParam =
+          getQueryParam(finalUrl, 'link') ||
+          getQueryParam(finalUrl, 'r') ||
+          getQueryParam(finalUrl, 'url');
+        if (linkParam && linkParam.startsWith('http')) {
+          mirrors.push({
+            label: 'Fast Download Mirror',
+            url: linkParam,
+          });
+        }
 
         if (mirrors.length === 0) {
           mirrors.push({

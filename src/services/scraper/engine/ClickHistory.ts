@@ -1,5 +1,6 @@
 import {BrowserSession} from './BrowserSession';
 import {ClickRecord} from '../models/Session';
+import {stripHashAndParams} from '../../../utils/url';
 
 export class ClickHistory {
   private readonly cooldownMs = 3000; // 3s cooldown between identical clicks
@@ -12,40 +13,27 @@ export class ClickHistory {
   } | null = null;
 
   public normalizeUrl(rawUrl: string): string {
-    if (!rawUrl) return '';
-    try {
-      const url = new URL(rawUrl);
-      url.hash = '';
-
-      // Strip volatile tracking/ad query params while preserving link/r/url parameters
-      const volatileParams = [
-        'utm_source',
-        'utm_medium',
-        'utm_campaign',
-        'utm_term',
-        'utm_content',
-        'scrwidth',
-        'scrheight',
-        'tz',
-        'ship',
-        'sub3',
-        'res',
-        'dev',
-        'ifid',
-        'ibid',
-        'uidm',
-      ];
-
-      for (const param of Array.from(url.searchParams.keys())) {
-        if (volatileParams.includes(param.toLowerCase())) {
-          url.searchParams.delete(param);
-        }
-      }
-
-      return url.toString();
-    } catch {
-      return rawUrl.split('#')[0];
+    if (!rawUrl) {
+      return '';
     }
+    const volatileParams = [
+      'utm_source',
+      'utm_medium',
+      'utm_campaign',
+      'utm_term',
+      'utm_content',
+      'scrwidth',
+      'scrheight',
+      'tz',
+      'ship',
+      'sub3',
+      'res',
+      'dev',
+      'ifid',
+      'ibid',
+      'uidm',
+    ];
+    return stripHashAndParams(rawUrl, volatileParams);
   }
 
   private normalizeText(text: string): string {
@@ -95,15 +83,25 @@ export class ClickHistory {
   public rollbackClick(
     session: BrowserSession,
     selector: string,
-    text: string,
+    text = '',
     tagName = 'a',
     href = '',
   ): void {
+    // Reconstruct the exact key from the recorded ClickRecord if caller did not supply text
+    const recorded = session.data.clickHistory
+      .slice()
+      .reverse()
+      .find(c => c.selector === selector);
+
+    const resolvedText = text || recorded?.text || '';
+    const resolvedTag = recorded?.tagName || tagName || 'a';
+    const resolvedHref = href || recorded?.href || '';
+
     const actionKey = this.getActionKey(
       session.data.currentUrl,
-      text,
-      tagName,
-      href,
+      resolvedText,
+      resolvedTag,
+      resolvedHref,
     );
     this.sessionClickedActions.delete(actionKey);
     session.removeLastClickRecord(selector);

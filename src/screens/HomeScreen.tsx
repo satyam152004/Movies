@@ -16,6 +16,7 @@ import {
 import {CatalogItem} from '../data/models';
 import {colors, radius, spacing, typography} from '../theme';
 import {HeroBanner} from '../components/media/HeroBanner';
+import {TrailerPlayerModal} from '../components/media/TrailerPlayerModal';
 import {SectionHeader} from '../components/layout/SectionHeader';
 import {MovieCard} from '../components/cards/MovieCard';
 import {EmptyState} from '../components/feedback/EmptyState';
@@ -89,6 +90,7 @@ interface HomeScreenProps {
   lastUpdatedMessage?: string;
   isOffline?: boolean;
   error?: string | null;
+  scrollToTopRef?: React.MutableRefObject<(() => void) | null>;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -110,9 +112,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   lastUpdatedMessage = '',
   isOffline = false,
   error = null,
+  scrollToTopRef,
 }) => {
   const {profile, getInitials} = useProfile();
   const scrollY = useRef(new Animated.Value(0)).current;
+  const flatListRef = useRef<any>(null);
+
+  React.useEffect(() => {
+    if (!scrollToTopRef) {
+      return;
+    }
+    scrollToTopRef.current = () => {
+      flatListRef.current?.scrollToOffset({offset: 0, animated: true});
+    };
+    return () => {
+      scrollToTopRef.current = null;
+    };
+  }, [scrollToTopRef]);
 
   // Mock watch progress for demo curation logic
   const [watchProgress] = useState<WatchProgress[]>([
@@ -162,6 +178,59 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
     return watchlist.some(w => w.url === featuredMovie.url);
   }, [featuredMovie, watchlist]);
+
+  const [isTrailerModalVisible, setIsTrailerModalVisible] = useState(false);
+  const [trailerMovieData, setTrailerMovieData] = useState<{
+    trailerKey: string;
+    title: string;
+    storyline?: string;
+    resolution?: string;
+    runtime?: number | string;
+  } | null>(null);
+  const [isTrailerLoading, setIsTrailerLoading] = useState(false);
+
+  const handleHeroTrailerPress = async () => {
+    if (!featuredMovie) return;
+
+    let key = featuredGroup?.trailerKey || (featuredMovie as any).trailerKey;
+    let storyline = (featuredMovie as any).storyline;
+    let runtime = (featuredMovie as any).runtime;
+
+    if (key) {
+      setTrailerMovieData({
+        trailerKey: key,
+        title: featuredGroup?.title || featuredMovie.title,
+        storyline,
+        resolution: featuredMovie.resolution,
+        runtime,
+      });
+      setIsTrailerModalVisible(true);
+      return;
+    }
+
+    setIsTrailerLoading(true);
+    try {
+      const tmdb = TmdbService.getInstance();
+      const enriched = await tmdb.enrichMovie(featuredMovie as any);
+      if (enriched.trailerKey) {
+        setTrailerMovieData({
+          trailerKey: enriched.trailerKey,
+          title: enriched.title,
+          storyline: enriched.storyline,
+          resolution: enriched.quality || featuredMovie.resolution,
+          runtime: enriched.runtime,
+        });
+        setIsTrailerModalVisible(true);
+      } else {
+        onSelectItem(featuredMovie);
+      }
+    } catch (err) {
+      console.warn('Failed to load hero movie trailer', err);
+      onSelectItem(featuredMovie);
+    } finally {
+      setIsTrailerLoading(false);
+    }
+  };
 
   React.useEffect(() => {
     let active = true;
@@ -447,7 +516,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             rating={featuredGroup?.rating || featuredMovie?.rating}
             resolution={featuredMovie?.resolution}
             isDualAudio={featuredMovie?.isDualAudio}
-            onPlayPress={() => onSelectItem(featuredMovie!)}
+            onPlayPress={handleHeroTrailerPress}
+            onTrailerPress={handleHeroTrailerPress}
+            isTrailerLoading={isTrailerLoading}
             onInfoPress={() => onSelectItem(featuredMovie!)}
             isWatchlisted={isFeaturedWatchlisted}
             onWatchlistPress={
@@ -613,9 +684,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   return (
     <View style={styles.container}>
       <Animated.FlatList
+        ref={flatListRef}
         style={styles.container}
         data={enrichedItems}
         keyExtractor={(item, index) => `${item.url}-${index}`}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
         renderItem={({item}) => (
           <View style={styles.gridCardWrapper}>
             <MovieCard
@@ -723,6 +799,32 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </View>
         </View>
       </View>
+
+      {/* Hero Movie Trailer Player Modal */}
+      {trailerMovieData && (
+        <TrailerPlayerModal
+          visible={isTrailerModalVisible}
+          trailerKey={trailerMovieData.trailerKey}
+          movieTitle={trailerMovieData.title}
+          storyline={trailerMovieData.storyline}
+          quality={trailerMovieData.resolution || 'HD'}
+          runtime={trailerMovieData.runtime}
+          isWatchlisted={isFeaturedWatchlisted}
+          activeTab="home"
+          onClose={() => setIsTrailerModalVisible(false)}
+          onWatchlistPress={
+            onToggleWatchlist && featuredMovie
+              ? () => onToggleWatchlist(featuredMovie)
+              : undefined
+          }
+          onDownloadPress={() => {
+            setIsTrailerModalVisible(false);
+            if (featuredMovie) {
+              onSelectItem(featuredMovie);
+            }
+          }}
+        />
+      )}
     </View>
   );
 };

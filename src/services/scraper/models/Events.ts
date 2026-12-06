@@ -7,6 +7,7 @@ export type BrowserEventType =
   | 'NETWORK_BUSY'
   | 'BUTTON_FOUND'
   | 'BUTTON_CLICKED'
+  | 'CLICK_FAILED'
   | 'BUTTON_ENABLED'
   | 'BUTTON_DISABLED'
   | 'COUNTDOWN_STARTED'
@@ -55,10 +56,13 @@ export interface MutationEvent extends BaseEvent {
     | 'BUTTON_FOUND'
     | 'BUTTON_ENABLED'
     | 'BUTTON_DISABLED'
-    | 'BUTTON_CLICKED';
+    | 'BUTTON_CLICKED'
+    | 'CLICK_FAILED';
   fingerprint?: string;
   buttonText?: string;
   buttonSelector?: string;
+  commandId?: string;
+  reason?: string;
 }
 
 export interface NetworkEvent extends BaseEvent {

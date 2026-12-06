@@ -393,223 +393,205 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           return;
         }
 
-        // Step 2: Grab first mirror and resolve direct links page
-        const mirror = scrapedMirrors[0];
-        setResolvingUrl(null);
-        setResolvingMirrorUrl(mirror.url);
-        scraper.log(`[DownloadFlow] Mirror received: ${mirror.url}`, 'info');
+        // Step 2: Try up to 3 extracted mirrors until one yields direct links or a direct file URL
+        let resolvedMirrorForStep3: {label: string; url: string} | null = null;
+        let scrapedDirect: {label: string; url: string}[] = [];
+        let lastMirrorError: any = null;
 
-        if (scraper.isDirectFileUrl(mirror.url)) {
-          scraper.log(
-            `[DownloadFlow] Direct URL detected: ${mirror.url}`,
-            'info',
-          );
-          scraper.log(
-            `[DownloadFlow] Starting download: ${movie.title}`,
-            'success',
-          );
-          onStartDownload(movie.title, size, mirror.url);
-          setIsDownloadsVisible(false);
-          setResolvingMirrorUrl(null);
-          return;
-        }
-
-        scraper.log(`[DownloadFlow] Resolving mirror: ${mirror.url}`, 'info');
-        const scrapedDirect = await scraper.scrapeDirectDownloadPage(
-          mirror.url,
-        );
-        if (sessionId !== resolutionSessionIdRef.current) {
-          return;
-        }
-
-        if (!scrapedDirect || scrapedDirect.length === 0) {
-          if (scraper.isDirectFileUrl(mirror.url)) {
-            scraper.log(
-              `[DownloadFlow] Direct URL detected: ${mirror.url}`,
-              'info',
-            );
-            scraper.log(
-              `[DownloadFlow] Starting download: ${movie.title}`,
-              'success',
-            );
-            onStartDownload(movie.title, size, mirror.url);
-            setIsDownloadsVisible(false);
-          } else {
-            scraper.log(
-              `[DownloadFlow] Resolution failed: ${mirror.url}`,
-              'warn',
-            );
-            setDownloadError(
-              'Unable to prepare download.\nThis source requires additional verification.',
-            );
-          }
-          setResolvingMirrorUrl(null);
-          return;
-        }
-
-        // Step 3: Grab first direct link candidate
-        const directLink = scrapedDirect[0];
-        setResolvingMirrorUrl(null);
-        setResolvingFinalUrl(directLink.url);
-
-        if (scraper.isDirectFileUrl(directLink.url)) {
-          scraper.log(
-            `[DownloadFlow] Direct URL detected: ${directLink.url}`,
-            'info',
-          );
-          scraper.log(
-            `[DownloadFlow] Resolution successful: ${directLink.url}`,
-            'success',
-          );
-          scraper.log(
-            `[DownloadFlow] Starting download: ${movie.title}`,
-            'success',
-          );
-          onStartDownload(movie.title, size, directLink.url);
-          setIsDownloadsVisible(false);
-          setResolvingFinalUrl(null);
-          return;
-        }
-
-        // Step 4: Resolve intermediate cloud servers / generator page
-        scraper.log(
-          `[DownloadFlow] Resolving intermediate link: ${directLink.url}`,
-          'info',
-        );
-        const scrapedFinal = await scraper.scrapeDirectDownloadPage(
-          directLink.url,
-        );
-        if (sessionId !== resolutionSessionIdRef.current) {
-          return;
-        }
-
-        if (!scrapedFinal || scrapedFinal.length === 0) {
-          if (scraper.isDirectFileUrl(directLink.url)) {
-            scraper.log(
-              `[DownloadFlow] Direct URL detected: ${directLink.url}`,
-              'info',
-            );
-            scraper.log(
-              `[DownloadFlow] Resolution successful: ${directLink.url}`,
-              'success',
-            );
-            scraper.log(
-              `[DownloadFlow] Starting download: ${movie.title}`,
-              'success',
-            );
-            onStartDownload(movie.title, size, directLink.url);
-            setIsDownloadsVisible(false);
-          } else {
-            scraper.log(
-              `[DownloadFlow] Resolution failed: ${directLink.url}`,
-              'warn',
-            );
-            setDownloadError(
-              'Unable to prepare download.\nThis source requires additional verification.',
-            );
-          }
-          setResolvingFinalUrl(null);
-          return;
-        }
-
-        // Step 5: Resolve final direct file host URL
-        const serverLink = scrapedFinal[0];
-        setResolvingFinalUrl(null);
-        setResolvingServerUrl(serverLink.url);
-
-        if (scraper.isDirectFileUrl(serverLink.url)) {
-          scraper.log(
-            `[DownloadFlow] Direct URL detected: ${serverLink.url}`,
-            'info',
-          );
-          scraper.log(
-            `[DownloadFlow] Resolution successful: ${serverLink.url}`,
-            'success',
-          );
-          scraper.log(
-            `[DownloadFlow] Starting download: ${movie.title}`,
-            'success',
-          );
-          onStartDownload(movie.title, size, serverLink.url);
-          setIsDownloadsVisible(false);
-          setResolvingServerUrl(null);
-          return;
-        }
-
-        let resolvedDirect: string | null = null;
-        try {
-          resolvedDirect = await scraper.scrapeDirectFileHost(serverLink.url);
-        } catch (err: any) {
+        for (const candidateMirror of scrapedMirrors.slice(0, 3)) {
           if (sessionId !== resolutionSessionIdRef.current) {
             return;
           }
-          if (scraper.isDirectFileUrl(serverLink.url)) {
+
+          setResolvingUrl(null);
+          setResolvingMirrorUrl(candidateMirror.url);
+          scraper.log(
+            `[DownloadFlow] Mirror received: ${candidateMirror.url}`,
+            'info',
+          );
+
+          if (scraper.isDirectFileUrl(candidateMirror.url)) {
             scraper.log(
-              `[DownloadFlow] Direct URL detected: ${serverLink.url}`,
+              `[DownloadFlow] Direct URL detected: ${candidateMirror.url}`,
               'info',
-            );
-            scraper.log(
-              `[DownloadFlow] Resolution successful: ${serverLink.url}`,
-              'success',
             );
             scraper.log(
               `[DownloadFlow] Starting download: ${movie.title}`,
               'success',
             );
-            onStartDownload(movie.title, size, serverLink.url);
+            onStartDownload(movie.title, size, candidateMirror.url);
             setIsDownloadsVisible(false);
-          } else {
-            scraper.log(
-              `[DownloadFlow] Resolution failed: ${serverLink.url}`,
-              'warn',
-            );
-            setDownloadError(
-              'Unable to prepare download.\nThis source requires additional verification.',
-            );
+            setResolvingMirrorUrl(null);
+            return;
           }
-          setResolvingServerUrl(null);
-          return;
-        }
 
-        if (sessionId !== resolutionSessionIdRef.current) {
-          return;
-        }
-
-        if (resolvedDirect && scraper.isDirectFileUrl(resolvedDirect)) {
           scraper.log(
-            `[DownloadFlow] Resolution successful: ${resolvedDirect}`,
-            'success',
-          );
-          scraper.log(
-            `[DownloadFlow] Starting download: ${movie.title}`,
-            'success',
-          );
-          onStartDownload(movie.title, size, resolvedDirect);
-          setIsDownloadsVisible(false);
-        } else if (scraper.isDirectFileUrl(serverLink.url)) {
-          scraper.log(
-            `[DownloadFlow] Direct URL detected: ${serverLink.url}`,
+            `[DownloadFlow] Resolving mirror: ${candidateMirror.url}`,
             'info',
           );
+          try {
+            const directCandidates = await scraper.scrapeDirectDownloadPage(
+              candidateMirror.url,
+            );
+            if (sessionId !== resolutionSessionIdRef.current) {
+              return;
+            }
+            if (directCandidates && directCandidates.length > 0) {
+              resolvedMirrorForStep3 = candidateMirror;
+              scrapedDirect = directCandidates;
+              break;
+            }
+          } catch (mirrorErr: any) {
+            if (sessionId !== resolutionSessionIdRef.current) {
+              return;
+            }
+            lastMirrorError = mirrorErr;
+            scraper.log(
+              `[DownloadFlow] Mirror attempt failed (${candidateMirror.url}): ${
+                mirrorErr?.message || 'Unknown error'
+              }`,
+              'warn',
+            );
+          }
+        }
+
+        if (!resolvedMirrorForStep3 || scrapedDirect.length === 0) {
+          if (lastMirrorError) {
+            throw lastMirrorError;
+          }
           scraper.log(
-            `[DownloadFlow] Resolution successful: ${serverLink.url}`,
-            'success',
-          );
-          scraper.log(
-            `[DownloadFlow] Starting download: ${movie.title}`,
-            'success',
-          );
-          onStartDownload(movie.title, size, serverLink.url);
-          setIsDownloadsVisible(false);
-        } else {
-          scraper.log(
-            '[DownloadFlow] Resolution failed: Could not obtain direct download URL',
+            `[DownloadFlow] Resolution failed: ${
+              scrapedMirrors[0]?.url || originalPortalUrl
+            }`,
             'warn',
           );
           setDownloadError(
             'Unable to prepare download.\nThis source requires additional verification.',
           );
+          setResolvingMirrorUrl(null);
+          return;
         }
+
+        // Step 3–5: Try up to 4 direct link candidates until one yields a playable/downloadable file URL
+        const startResolvedDownload = (resolvedUrl: string) => {
+          scraper.log(
+            `[DownloadFlow] Resolution successful: ${resolvedUrl}`,
+            'success',
+          );
+          scraper.log(
+            `[DownloadFlow] Starting download: ${movie.title}`,
+            'success',
+          );
+          onStartDownload(movie.title, size, resolvedUrl);
+          setIsDownloadsVisible(false);
+          setResolvingMirrorUrl(null);
+          setResolvingFinalUrl(null);
+          setResolvingServerUrl(null);
+        };
+
+        let lastDirectError: any = null;
+
+        for (const directLink of scrapedDirect.slice(0, 4)) {
+          if (sessionId !== resolutionSessionIdRef.current) {
+            return;
+          }
+
+          setResolvingMirrorUrl(null);
+          setResolvingServerUrl(null);
+          setResolvingFinalUrl(directLink.url);
+
+          if (scraper.isDirectFileUrl(directLink.url)) {
+            startResolvedDownload(directLink.url);
+            return;
+          }
+
+          // Step 4: Resolve intermediate cloud servers / generator page
+          scraper.log(
+            `[DownloadFlow] Resolving intermediate link: ${directLink.url}`,
+            'info',
+          );
+          let scrapedFinal: {label: string; url: string}[] = [];
+          try {
+            scrapedFinal = await scraper.scrapeDirectDownloadPage(
+              directLink.url,
+            );
+          } catch (directErr: any) {
+            if (sessionId !== resolutionSessionIdRef.current) {
+              return;
+            }
+            lastDirectError = directErr;
+            scraper.log(
+              `[DownloadFlow] Direct candidate failed (${directLink.url}): ${
+                directErr?.message || 'Unknown error'
+              }`,
+              'warn',
+            );
+            continue;
+          }
+
+          if (sessionId !== resolutionSessionIdRef.current) {
+            return;
+          }
+
+          if (!scrapedFinal || scrapedFinal.length === 0) {
+            scraper.log(
+              `[DownloadFlow] No links extracted from: ${directLink.url}`,
+              'warn',
+            );
+            continue;
+          }
+
+          // Step 5: Resolve final direct file host URL across returned servers
+          for (const serverLink of scrapedFinal.slice(0, 3)) {
+            if (sessionId !== resolutionSessionIdRef.current) {
+              return;
+            }
+
+            setResolvingFinalUrl(null);
+            setResolvingServerUrl(serverLink.url);
+
+            if (scraper.isDirectFileUrl(serverLink.url)) {
+              startResolvedDownload(serverLink.url);
+              return;
+            }
+
+            try {
+              const resolvedDirect = await scraper.scrapeDirectFileHost(
+                serverLink.url,
+              );
+              if (sessionId !== resolutionSessionIdRef.current) {
+                return;
+              }
+              if (resolvedDirect && scraper.isDirectFileUrl(resolvedDirect)) {
+                startResolvedDownload(resolvedDirect);
+                return;
+              }
+            } catch (hostErr: any) {
+              if (sessionId !== resolutionSessionIdRef.current) {
+                return;
+              }
+              lastDirectError = hostErr;
+              scraper.log(
+                `[DownloadFlow] File host failed (${serverLink.url}): ${
+                  hostErr?.message || 'Unknown error'
+                }`,
+                'warn',
+              );
+            }
+          }
+        }
+
+        if (lastDirectError) {
+          throw lastDirectError;
+        }
+        scraper.log(
+          '[DownloadFlow] Resolution failed: Could not obtain direct download URL',
+          'warn',
+        );
+        setDownloadError(
+          'Unable to prepare download.\nThis source requires additional verification.',
+        );
+        setResolvingFinalUrl(null);
         setResolvingServerUrl(null);
       } catch (err: any) {
         if (sessionId !== resolutionSessionIdRef.current) {

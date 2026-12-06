@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ImageStyle,
   Dimensions,
+  ActivityIndicator,
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -24,9 +25,11 @@ interface HeroBannerProps {
   resolution?: string;
   isDualAudio?: boolean;
   onPlayPress?: () => void;
+  onTrailerPress?: () => void;
   onInfoPress?: () => void;
   isWatchlisted?: boolean;
   onWatchlistPress?: () => void;
+  isTrailerLoading?: boolean;
 }
 
 export const HeroBanner: React.FC<HeroBannerProps> = ({
@@ -38,9 +41,11 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   resolution,
   isDualAudio,
   onPlayPress,
+  onTrailerPress,
   onInfoPress,
   isWatchlisted = false,
   onWatchlistPress,
+  isTrailerLoading = false,
 }) => {
   const displayImage = backdropUrl || imageUrl;
 
@@ -108,18 +113,27 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
 
         {/* Action Buttons */}
         <View style={styles.actions}>
-          {onPlayPress && (
+          {(onTrailerPress || onPlayPress) && (
             <TouchableOpacity
               style={styles.playBtn}
-              onPress={onPlayPress}
+              onPress={onTrailerPress || onPlayPress}
+              disabled={isTrailerLoading}
               activeOpacity={0.85}>
-              <Icon
-                name="play"
-                size={18}
-                color={colors.black}
-                style={styles.buttonIcon}
-              />
-              <Text style={styles.playBtnText}>Play Now</Text>
+              {isTrailerLoading ? (
+                <ActivityIndicator
+                  size="small"
+                  color={colors.black}
+                  style={styles.buttonIcon}
+                />
+              ) : (
+                <Icon
+                  name="play"
+                  size={18}
+                  color={colors.black}
+                  style={styles.buttonIcon}
+                />
+              )}
+              <Text style={styles.playBtnText}>Trailer</Text>
             </TouchableOpacity>
           )}
           {onInfoPress && (

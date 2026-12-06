@@ -22,6 +22,7 @@ export interface MovieGroup {
   collectionName?: string;
   releases: MovieRelease[];
   representativeItem: CatalogItem;
+  trailerKey?: string;
 }
 
 export interface WatchProgress {

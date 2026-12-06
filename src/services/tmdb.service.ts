@@ -347,7 +347,7 @@ export class TmdbService {
     return null;
   }
 
-  private extractTrailerKey(videos?: TmdbVideo[]): string | undefined {
+  public extractTrailerKey(videos?: TmdbVideo[]): string | undefined {
     if (!videos || !Array.isArray(videos) || videos.length === 0) {
       return undefined;
     }

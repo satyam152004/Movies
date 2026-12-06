@@ -69,6 +69,7 @@ function App(): React.JSX.Element {
 
   // Ref to allow child screens (like MovieDetailsScreen) to intercept Back press
   const childBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const homeScrollToTopRef = useRef<(() => void) | null>(null);
 
   const navigateTo = (nextState: Partial<NavigationEntry>) => {
     // Current state to be pushed to history
@@ -396,6 +397,7 @@ function App(): React.JSX.Element {
             lastUpdatedMessage={lastUpdatedMessage}
             isOffline={isCatalogOffline}
             error={catalogError}
+            scrollToTopRef={homeScrollToTopRef}
           />
         );
       case 'search':
@@ -415,9 +417,7 @@ function App(): React.JSX.Element {
       case 'downloads':
         return (
           <DownloadManagerScreen
-            onBack={() => {
-              setActiveTab('home');
-            }}
+            onBack={goBack}
             onSelectItem={handleSelectItem}
           />
         );
@@ -482,19 +482,23 @@ function App(): React.JSX.Element {
     return <ProfileScreen onSwitchTab={setActiveTab} />;
   };
 
-  const renderContent = () => {
-    if (screen === 'detail' && selectedMovie) {
-      const isAlreadyWatchlist = watchlist.some(
-        w => w.url === selectedMovie.url,
-      );
-      const catalogItemRepresentation: CatalogItem = {
-        title: selectedMovie.title,
-        url: selectedMovie.url,
-        imageUrl: selectedMovie.imageUrl || '',
-      };
+  const renderDetailOverlay = () => {
+    if (screen !== 'detail' || !selectedMovie) {
+      return null;
+    }
+    const isAlreadyWatchlist = watchlist.some(
+      w => w.url === selectedMovie.url,
+    );
+    const catalogItemRepresentation: CatalogItem = {
+      title: selectedMovie.title,
+      url: selectedMovie.url,
+      imageUrl: selectedMovie.imageUrl || '',
+    };
 
-      return (
+    return (
+      <View style={[styles.overlayScreen, styles.detailOverlayZ]}>
         <MovieDetailScreen
+          key={selectedMovie.url}
           movie={selectedMovie}
           onBack={goBack}
           onSelectItem={handleSelectItem}
@@ -516,9 +520,20 @@ function App(): React.JSX.Element {
                 url,
                 selectedMovie.imageUrl,
               );
-              // Downloads screen is tab-level, so reset/clear history when moving to it
-              setHistory([]);
-              historyRef.current = [];
+              // Push the active detail screen onto history before opening Downloads so Back returns to details first
+              const detailSnapshot: NavigationEntry = {
+                activeTab,
+                screen,
+                selectedMovie: selectedMovie ? {...selectedMovie} : null,
+                collectionParams: collectionParams
+                  ? {...collectionParams}
+                  : null,
+              };
+              setHistory(prev => {
+                const updated = [...prev, detailSnapshot];
+                historyRef.current = updated;
+                return updated;
+              });
               setActiveTab('downloads');
               setScreen('main');
             } catch (err: any) {
@@ -541,22 +556,37 @@ function App(): React.JSX.Element {
             });
           }}
         />
-      );
+      </View>
+    );
+  };
+
+  const renderCollectionOverlay = () => {
+    if (
+      !collectionParams ||
+      (screen !== 'collection' &&
+        !(
+          screen === 'detail' &&
+          history.some(entry => entry.screen === 'collection')
+        ))
+    ) {
+      return null;
     }
 
-    if (screen === 'collection' && collectionParams) {
-      const handleLoadMoreCollection = () => {
-        if (collectionParams.type === 'latest') {
-          loadMoreCatalogHook();
-        }
-      };
+    const handleLoadMoreCollection = () => {
+      if (collectionParams.type === 'latest') {
+        loadMoreCatalogHook();
+      }
+    };
 
-      const collectionItems =
-        collectionParams.type === 'latest'
-          ? catalogItems
-          : collectionParams.items;
+    const collectionItems =
+      collectionParams.type === 'latest'
+        ? catalogItems
+        : collectionParams.items;
 
-      return (
+    return (
+      <View
+        style={[styles.overlayScreen, styles.collectionOverlayZ]}
+        pointerEvents={screen === 'collection' ? 'auto' : 'none'}>
         <CollectionScreen
           title={collectionParams.title}
           items={collectionItems}
@@ -565,10 +595,22 @@ function App(): React.JSX.Element {
           onLoadMore={handleLoadMoreCollection}
           isLoadingMore={catalogStatus === 'loading' && catalogPage > 1}
         />
-      );
-    }
+      </View>
+    );
+  };
 
-    return renderTabContent();
+  const renderContent = () => {
+    return (
+      <View style={styles.flexOne}>
+        <View
+          style={styles.flexOne}
+          pointerEvents={screen === 'main' ? 'auto' : 'none'}>
+          {renderTabContent()}
+        </View>
+        {renderCollectionOverlay()}
+        {renderDetailOverlay()}
+      </View>
+    );
   };
 
   if (isDomainResolving) {
@@ -613,6 +655,10 @@ function App(): React.JSX.Element {
               key={tab}
               style={styles.tabItem}
               onPress={() => {
+                if (tab === 'home' && activeTab === 'home' && screen === 'main') {
+                  homeScrollToTopRef.current?.();
+                  return;
+                }
                 navigateTo({
                   screen: 'main',
                   activeTab: tab,
@@ -749,6 +795,16 @@ const styles = StyleSheet.create({
   },
   screenWrapper: {
     flex: 1,
+  },
+  overlayScreen: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: colors.background,
+  },
+  collectionOverlayZ: {
+    zIndex: 10,
+  },
+  detailOverlayZ: {
+    zIndex: 20,
   },
   flexOne: {
     flex: 1,
