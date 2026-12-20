@@ -97,7 +97,7 @@ export class StateMachine {
         break;
     }
 
-    if (nextState !== currentState) {
+    if (session.data.currentState !== nextState) {
       session.updateState(nextState);
     }
 

@@ -1,15 +1,12 @@
 import React, {useEffect, useRef} from 'react';
 import {
   StyleSheet,
-  Text,
   View,
   Animated,
-  TouchableOpacity,
-  Dimensions,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {movieTheme} from './theme';
-import {typography} from '../../theme';
+import {colors, shadows} from '../../theme';
+import {AppButton} from '../buttons/AppButton';
 
 interface MovieStickyCTAProps {
   visible: boolean;
@@ -45,22 +42,27 @@ export const MovieStickyCTA: React.FC<MovieStickyCTAProps> = ({
         },
       ]}>
       <View style={styles.content}>
-        <TouchableOpacity
-          style={[styles.button, styles.playButton]}
-          onPress={onPlayPress}
-          activeOpacity={0.8}>
-          <Icon name="play" size={18} color="#000000" />
-          <Text style={styles.playText}>Play Movie</Text>
-        </TouchableOpacity>
+        <AppButton
+          title="Play movie"
+          onPress={onPlayPress || (() => {})}
+          variant="primary"
+          size="lg"
+          leftIcon={<Icon name="play" size={18} color={colors.textPrimary} />}
+          style={styles.ctaButton}
+        />
 
         {onDownloadPress && (
-          <TouchableOpacity
-            style={[styles.button, styles.downloadButton]}
+          <AppButton
+            title="Download"
             onPress={onDownloadPress}
-            activeOpacity={0.8}>
-            <Icon name="download" size={18} color="#FFFFFF" />
-            <Text style={styles.downloadText}>Download</Text>
-          </TouchableOpacity>
+            variant="secondary"
+            size="lg"
+            leftIcon={
+              <Icon name="download" size={18} color={colors.textPrimary} />
+            }
+            accessibilityLabel="Download movie"
+            style={styles.ctaButton}
+          />
         )}
       </View>
     </Animated.View>
@@ -74,43 +76,20 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 80,
-    backgroundColor: 'rgba(18, 18, 24, 0.94)',
+    backgroundColor: colors.bgSurface,
     borderTopWidth: 1,
-    borderTopColor: movieTheme.colors.border,
+    borderTopColor: colors.borderSubtle,
     paddingHorizontal: 16,
     justifyContent: 'center',
     zIndex: 100,
-    shadowColor: '#000000',
-    shadowOffset: {width: 0, height: -4},
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 10,
+    ...shadows.lg,
   },
   content: {
     flexDirection: 'row',
     gap: 12,
   },
-  button: {
+  ctaButton: {
     flex: 1,
-    height: 44,
-    borderRadius: movieTheme.radius.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  playButton: {
-    backgroundColor: '#FFFFFF',
-  },
-  playText: {
-    color: '#000000',
-    ...typography.tokens.button,
-  },
-  downloadButton: {
-    backgroundColor: movieTheme.colors.primary,
-  },
-  downloadText: {
-    color: '#FFFFFF',
-    ...typography.tokens.button,
+    minWidth: 0,
   },
 });

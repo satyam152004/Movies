@@ -27,6 +27,8 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
   const catalogService = CatalogService.getInstance();
   const networkService = NetworkService.getInstance();
   const isMountedRef = useRef(true);
+  const activeRequestIdRef = useRef(0);
+  const prevCategoryRef = useRef<string | null>(categoryPath);
 
   // Keep track of parameters using refs to avoid re-triggering hooks on prop changes incorrectly
   const categoryPathRef = useRef(categoryPath);
@@ -95,14 +97,23 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
     ) => {
       if (!isMountedRef.current || !enabled) {return;}
 
+      const requestId = ++activeRequestIdRef.current;
+      const targetCategory = categoryPathRef.current;
+
       const online = networkService.isOnline();
       if (!online) {
         setIsOffline(true);
         // If we have cached movies, show them; otherwise mark status offline
-        if (page === 1 && !categoryPathRef.current) {
+        if (page === 1 && !targetCategory) {
           const cache = await catalogService.getCachedCatalog();
+          if (!isMountedRef.current || requestId !== activeRequestIdRef.current) {
+            return;
+          }
           if (cache && cache.data && cache.data.length > 0) {
             const hydratedCache = await hydrateMoviesWithRatings(cache.data);
+            if (!isMountedRef.current || requestId !== activeRequestIdRef.current) {
+              return;
+            }
             setMovies(hydratedCache);
             setStatus('success');
             return;
@@ -117,10 +128,16 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
 
       try {
         // 1. If page 1, try reading local cache first (SWR implementation)
-        if (page === 1 && !categoryPathRef.current) {
+        if (page === 1 && !targetCategory) {
           const cache = await catalogService.getCachedCatalog();
+          if (!isMountedRef.current || requestId !== activeRequestIdRef.current) {
+            return;
+          }
           if (cache && cache.data && cache.data.length > 0) {
             const hydratedCache = await hydrateMoviesWithRatings(cache.data);
+            if (!isMountedRef.current || requestId !== activeRequestIdRef.current) {
+              return;
+            }
             setMovies(hydratedCache);
             setCachedAt(cache.cachedAt);
             setStatus('success');
@@ -147,19 +164,24 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
 
         // 2. Fetch fresh content from scraper
         const freshMovies = await catalogService.fetchCatalog(
-          categoryPathRef.current,
+          targetCategory,
           page,
           isForced,
         );
 
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || requestId !== activeRequestIdRef.current) {
+          return;
+        }
 
         const hydratedFresh = await hydrateMoviesWithRatings(freshMovies);
+        if (!isMountedRef.current || requestId !== activeRequestIdRef.current) {
+          return;
+        }
         if (append) {
           setMovies(prev => [...prev, ...hydratedFresh]);
         } else {
           setMovies(hydratedFresh);
-          if (!categoryPathRef.current) {
+          if (!targetCategory) {
             setCachedAt(Date.now());
           }
         }
@@ -170,7 +192,11 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
         // Trigger background TMDb identity resolution/enrichment after updating catalog state
         MovieMetadataResolver.resolveGroups(hydratedFresh)
           .then(async enrichedGroups => {
-            if (isMountedRef.current && enrichedGroups.length > 0) {
+            if (
+              isMountedRef.current &&
+              requestId === activeRequestIdRef.current &&
+              enrichedGroups.length > 0
+            ) {
               setMovies(prev => {
                 return prev.map(item => {
                   const resolved = enrichedGroups.find(g => g.movieId === item.id || g.title.toLowerCase() === item.title.toLowerCase());
@@ -190,7 +216,9 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
           });
 
       } catch (err: any) {
-        if (!isMountedRef.current) {return;}
+        if (!isMountedRef.current || requestId !== activeRequestIdRef.current) {
+          return;
+        }
 
         const errMsg = err.message || 'Failed to fetch movies';
         setError(errMsg);
@@ -258,6 +286,12 @@ export function useCatalog(categoryPath: string | null, enabled: boolean = true)
 
   // Initial trigger when category changes or enabled toggles
   useEffect(() => {
+    if (categoryPath !== prevCategoryRef.current) {
+      prevCategoryRef.current = categoryPath;
+      setMovies([]);
+      setError(null);
+      setStatus('loading');
+    }
     if (enabled) {
       loadData(false, 1, false);
     }

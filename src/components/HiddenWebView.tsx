@@ -80,6 +80,12 @@ export const HiddenWebView: React.FC = () => {
         'info',
       );
       setActiveUrl(request.url);
+    }, () => {
+      if (scraperEngineRef.current) {
+        scraperEngineRef.current.stopSession('Cancelled by user');
+      } else if (onSessionCompletedRef.current) {
+        terminateSession(null, 'Cancelled by user');
+      }
     });
   }, [scraper]);
 

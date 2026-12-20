@@ -8,17 +8,23 @@ import {
   TextInput,
   Animated,
   SafeAreaView,
-  ActivityIndicator,
   Platform,
   StatusBar,
   ScrollView,
+  TouchableWithoutFeedback,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import {CatalogItem} from '../data/models';
 import {MovieCard} from '../components/cards/MovieCard';
+import {FilterPill} from '../components/feedback/FilterPill';
+import {EmptyState} from '../components/feedback/EmptyState';
+import {
+  SkeletonProvider,
+  ListFooterSkeleton,
+} from '../components/feedback/Skeletons';
 import {formatDisplayTitle} from '../utils/formatDisplayTitle';
 import {BackButton} from '../components/navigation/BackButton';
-import {colors as themeColors, spacing, radius, typography} from '../theme';
+import {colors as themeColors, spacing, radius, shadows, typography, layout} from '../theme';
 
 interface CollectionScreenProps {
   title: string;
@@ -33,43 +39,15 @@ type FilterType = 'all' | 'movies' | 'tv' | '4k' | 'dual';
 type SortType = 'popular' | 'latest' | 'az';
 
 const colors = {
-  background: '#050506',
-  headerBg: '#050506',
-  card: '#121218',
-  primary: '#8B5CF6',
-  text: '#FFFFFF',
-  secondaryText: '#A1A1AA',
-  border: 'rgba(255, 255, 255, 0.06)',
-};
-
-const Shimmer: React.FC<{style?: any}> = ({style}) => {
-  const animatedValue = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(animatedValue, {
-          toValue: 1,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(animatedValue, {
-          toValue: 0,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-      ]),
-    ).start();
-  }, []);
-
-  const opacity = animatedValue.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.25, 0.6],
-  });
-
-  return (
-    <Animated.View style={[style, {opacity, backgroundColor: '#1E1E24'}]} />
-  );
+  background: themeColors.bgApp,
+  headerBg: themeColors.bgApp,
+  card: themeColors.bgSurface,
+  elevated: themeColors.bgSurfaceHover,
+  primary: themeColors.accentPrimary,
+  text: themeColors.textPrimary,
+  secondaryText: themeColors.textMeta,
+  mutedText: themeColors.textMutedAccessible,
+  border: themeColors.borderSubtle,
 };
 
 export const CollectionScreen: React.FC<CollectionScreenProps> = ({
@@ -170,12 +148,7 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
   );
 
   const renderHeader = () => {
-    const safeAreaTop =
-      Platform.OS === 'ios'
-        ? 44
-        : StatusBar.currentHeight
-        ? StatusBar.currentHeight + 16
-        : 40;
+    const safeAreaTop = layout.getTopSafeArea();
     return (
       <Animated.View
         style={[
@@ -193,7 +166,8 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
                 {title}
               </Text>
               <Text style={styles.headerSubtitle}>
-                {filteredItems.length} Results
+                {filteredItems.length}{' '}
+                {filteredItems.length === 1 ? 'result' : 'results'}
               </Text>
             </View>
           ) : (
@@ -228,7 +202,10 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
               setShowSearch(!showSearch);
             }}
             style={styles.iconBtn}
-            activeOpacity={0.8}>
+            hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={showSearch ? 'Close search' : 'Search collection'}>
             <Icon
               name={showSearch ? 'close' : 'search-outline'}
               size={22}
@@ -245,20 +222,10 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
             contentContainerStyle={styles.filterScroll}>
             {(['all', 'movies', 'tv', '4k', 'dual'] as FilterType[]).map(
               type => (
-                <TouchableOpacity
+                <FilterPill
                   key={type}
-                  style={[
-                    styles.filterChip,
-                    filter === type && styles.filterChipActive,
-                  ]}
-                  onPress={() => setFilter(type)}
-                  activeOpacity={0.85}>
-                  <Text
-                    style={[
-                      styles.filterChipText,
-                      filter === type && styles.filterChipTextActive,
-                    ]}>
-                    {type === 'all'
+                  label={
+                    type === 'all'
                       ? 'All'
                       : type === 'movies'
                       ? 'Movies'
@@ -266,9 +233,11 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
                       ? 'TV Shows'
                       : type === '4k'
                       ? '4K UHD'
-                      : 'Dual Audio'}
-                  </Text>
-                </TouchableOpacity>
+                      : 'Dual Audio'
+                  }
+                  active={filter === type}
+                  onPress={() => setFilter(type)}
+                />
               ),
             )}
           </ScrollView>
@@ -297,38 +266,43 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
           </TouchableOpacity>
         </View>
 
-        {/* Sort Dropdown Popup */}
+        {/* Sort Dropdown Popup + Tap-Outside Backdrop */}
         {showSortDropdown && (
-          <View style={styles.sortDropdownMenu}>
-            {(['popular', 'latest', 'az'] as SortType[]).map(sortOption => (
-              <TouchableOpacity
-                key={sortOption}
-                style={[
-                  styles.sortOptionItem,
-                  sortBy === sortOption && styles.sortOptionItemActive,
-                ]}
-                onPress={() => {
-                  setSortBy(sortOption);
-                  setShowSortDropdown(false);
-                }}
-                activeOpacity={0.85}>
-                <Text
+          <>
+            <TouchableWithoutFeedback onPress={() => setShowSortDropdown(false)}>
+              <View style={styles.sortBackdrop} />
+            </TouchableWithoutFeedback>
+            <View style={styles.sortDropdownMenu}>
+              {(['popular', 'latest', 'az'] as SortType[]).map(sortOption => (
+                <TouchableOpacity
+                  key={sortOption}
                   style={[
-                    styles.sortOptionText,
-                    sortBy === sortOption && styles.sortOptionTextActive,
-                  ]}>
-                  {sortOption === 'popular'
-                    ? 'Popularity'
-                    : sortOption === 'latest'
-                    ? 'Latest Releases'
-                    : 'Alphabetical (A-Z)'}
-                </Text>
-                {sortBy === sortOption && (
-                  <Icon name="checkmark" size={16} color={colors.primary} />
-                )}
-              </TouchableOpacity>
-            ))}
-          </View>
+                    styles.sortOptionItem,
+                    sortBy === sortOption && styles.sortOptionItemActive,
+                  ]}
+                  onPress={() => {
+                    setSortBy(sortOption);
+                    setShowSortDropdown(false);
+                  }}
+                  activeOpacity={0.85}>
+                  <Text
+                    style={[
+                      styles.sortOptionText,
+                      sortBy === sortOption && styles.sortOptionTextActive,
+                    ]}>
+                    {sortOption === 'popular'
+                      ? 'Popularity'
+                      : sortOption === 'latest'
+                      ? 'Latest Releases'
+                      : 'Alphabetical (A-Z)'}
+                  </Text>
+                  {sortBy === sortOption && (
+                    <Icon name="checkmark" size={16} color={colors.primary} />
+                  )}
+                </TouchableOpacity>
+              ))}
+            </View>
+          </>
         )}
         <Animated.View
           style={[
@@ -347,10 +321,9 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
       return <View style={styles.footerSpacing} />;
     }
     return (
-      <View style={styles.footerLoader}>
-        <ActivityIndicator size="small" color={colors.primary} />
-        <Text style={styles.footerLoaderText}>Loading more titles...</Text>
-      </View>
+      <SkeletonProvider accessibilityLabel="Loading more titles">
+        <ListFooterSkeleton />
+      </SkeletonProvider>
     );
   };
 
@@ -364,13 +337,17 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
       {renderHeader()}
 
       {filteredItems.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <Icon name="film-outline" size={54} color={colors.secondaryText} />
-          <Text style={styles.emptyTitle}>No matching results</Text>
-          <Text style={styles.emptySubtitle}>
-            Try adjusting your search queries or filter categories.
-          </Text>
-        </View>
+        <EmptyState
+          icon={
+            <Icon
+              name="film-outline"
+              size={54}
+              color={colors.secondaryText}
+            />
+          }
+          title="No matching results"
+          description="Try adjusting your search queries or filter categories."
+        />
       ) : (
         <Animated.FlatList
           data={filteredItems}
@@ -424,21 +401,21 @@ const styles = StyleSheet.create({
     marginLeft: 12,
   },
   headerTitle: {
+    ...typography.tokens.pageTitle,
     color: colors.text,
-    fontSize: 20,
-    fontWeight: '800',
   },
   headerSubtitle: {
+    ...typography.tokens.metaMedium,
     color: colors.secondaryText,
-    fontSize: 12,
-    fontWeight: '600',
     marginTop: 2,
   },
   searchBarWrapper: {
     flex: 1,
-    height: 40,
+    height: 44,
     borderRadius: radius.search,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: themeColors.bgSurface,
+    borderWidth: 1,
+    borderColor: themeColors.accentPrimary,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -449,14 +426,29 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   searchInput: {
+    ...typography.getInterFontStyle('500'),
     flex: 1,
     color: colors.text,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: typography.sizes.sm,
     padding: 0,
   },
   iconBtn: {
-    padding: 6,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: themeColors.bgSurface,
+    borderWidth: 1,
+    borderColor: themeColors.borderSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sortBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: -1000,
+    zIndex: 998,
   },
   filtersWrapper: {
     height: 48,
@@ -466,27 +458,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     gap: 8,
     alignItems: 'center',
-  },
-  filterChip: {
-    height: 36,
-    borderRadius: radius.round,
-    paddingHorizontal: 16,
-    justifyContent: 'center',
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  filterChipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  filterChipText: {
-    color: colors.secondaryText,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  filterChipTextActive: {
-    color: colors.text,
   },
   sortHeaderRow: {
     height: 44,
@@ -502,9 +473,8 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   sortDropdownLabel: {
+    ...typography.tokens.metaMedium,
     color: colors.secondaryText,
-    fontSize: 12,
-    fontWeight: '700',
   },
   chevronIcon: {
     marginLeft: 4,
@@ -514,16 +484,12 @@ const styles = StyleSheet.create({
     top: Platform.OS === 'ios' ? 164 : 144,
     left: 16,
     right: 16,
-    backgroundColor: '#161622',
+    backgroundColor: themeColors.bgSurfaceHover,
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: colors.border,
     padding: 6,
-    elevation: 8,
-    shadowColor: '#000000',
-    shadowOffset: {width: 0, height: 6},
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
+    ...shadows.lg,
   },
   sortOptionItem: {
     flexDirection: 'row',
@@ -534,19 +500,18 @@ const styles = StyleSheet.create({
     borderRadius: radius.compactControl,
   },
   sortOptionItemActive: {
-    backgroundColor: 'rgba(144, 97, 249, 0.08)',
+    backgroundColor: themeColors.accentPrimaryBg,
   },
   sortOptionText: {
+    ...typography.tokens.button,
     color: colors.secondaryText,
-    fontSize: 13,
-    fontWeight: '700',
   },
   sortOptionTextActive: {
     color: colors.text,
   },
   scrollContent: {
     paddingHorizontal: 8,
-    paddingBottom: 100,
+    paddingBottom: layout.bottomBarClearance,
   },
   gridRowWrapper: {
     justifyContent: 'flex-start',
@@ -561,18 +526,6 @@ const styles = StyleSheet.create({
   footerSpacing: {
     height: 40,
   },
-  footerLoader: {
-    paddingVertical: 20,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 8,
-  },
-  footerLoaderText: {
-    color: colors.secondaryText,
-    fontSize: 12,
-    fontWeight: '700',
-  },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -581,20 +534,17 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   emptyTitle: {
+    ...typography.tokens.pageTitle,
     color: colors.text,
-    fontSize: 18,
-    fontWeight: '900',
   },
   emptySubtitle: {
+    ...typography.tokens.meta,
     color: colors.secondaryText,
-    fontSize: 13,
-    fontWeight: '600',
     textAlign: 'center',
-    lineHeight: 18,
   },
   headerBorderLine: {
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: themeColors.borderSubtle,
     position: 'absolute',
     bottom: 0,
     left: 0,

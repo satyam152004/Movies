@@ -39,16 +39,16 @@ const styles = StyleSheet.create({
     borderRadius: radius.card,
     padding: spacing.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderSubtle,
   },
   flat: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.bgSurface,
   },
   elevated: {
-    backgroundColor: colors.elevated,
+    backgroundColor: colors.bgSurfaceHover,
   },
   premium: {
-    backgroundColor: colors.elevated,
-    borderColor: colors.primary,
+    backgroundColor: colors.bgSurfaceHover,
+    borderColor: colors.accentPrimary,
   },
 });

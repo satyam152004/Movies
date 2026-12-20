@@ -11,16 +11,22 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
   progress,
   size = 40,
 }) => {
-  // Mock circular progress container via borders
+  const clamped = Math.max(0, Math.min(100, Math.round(progress)));
   return (
-    <View style={[styles.container, {width: size, height: size}]}>
+    <View
+      style={[styles.container, {width: size, height: size}]}
+      accessibilityRole="progressbar"
+      accessibilityValue={{min: 0, max: 100, now: clamped}}>
       <View
         style={[
           styles.ring,
-          {borderColor: progress >= 100 ? colors.success : colors.primary},
+          {
+            borderColor:
+              clamped >= 100 ? colors.statusSuccess : colors.accentPrimary,
+          },
         ]}
       />
-      <Text style={styles.text}>{Math.round(progress)}%</Text>
+      <Text style={styles.text}>{clamped}%</Text>
     </View>
   );
 };
@@ -35,11 +41,10 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     borderRadius: radius.round,
     borderWidth: 3,
-    opacity: 0.85,
+    opacity: 0.9,
   },
   text: {
-    fontSize: 9,
-    fontWeight: typography.weights.heavy,
+    ...typography.tokens.microBadge,
     color: colors.textPrimary,
   },
 });

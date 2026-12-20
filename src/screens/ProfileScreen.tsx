@@ -17,9 +17,11 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import {useProfile} from '../hooks/useProfile';
 import {useLibrary} from '../hooks/useLibrary';
 import {usePreferences} from '../hooks/usePreferences';
-import {colors, radius, spacing, typography} from '../theme';
+import {colors, radius, spacing, typography, layout} from '../theme';
+import {AppButton} from '../components/buttons/AppButton';
 import {CacheStorage} from '../services/storage/cache.storage';
 import {BackupService} from '../services/backup.service';
+import {ScraperService} from '../services/scraper.service';
 
 const BUILTIN_AVATARS = [
   {id: 'avatar_popcorn', emoji: '🍿'},
@@ -180,7 +182,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
           style: 'destructive',
           onPress: async () => {
             await CacheStorage.clearCatalogCache();
-            // Clear temporary scraper state
+            ScraperService.getInstance().clearResolutionCache();
             Alert.alert('Success', 'Cache cleared successfully.');
           },
         },
@@ -190,7 +192,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
 
   const safeAreaTop =
     Platform.OS === 'ios' ? 44 : (StatusBar.currentHeight || 24) + 4;
-  const bottomInset = 60 + (Platform.OS === 'ios' ? 34 : 16) + 12;
+  const bottomInset = layout.bottomBarClearance;
 
   return (
     <View style={styles.container}>
@@ -201,9 +203,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
         ]}>
         <View style={styles.headerContent}>
           <Text style={styles.screenTitle}>Profile</Text>
-          <TouchableOpacity onPress={openEditModal} activeOpacity={0.7}>
-            <Icon name="settings-outline" size={22} color={colors.white} />
-          </TouchableOpacity>
         </View>
       </View>
 
@@ -227,7 +226,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
                 <Text style={styles.avatarText}>{getInitials()}</Text>
               )}
             </View>
-            <TouchableOpacity style={styles.avatarEditBadge} onPress={openEditModal}>
+            <TouchableOpacity
+              style={styles.avatarEditBadge}
+              hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
+              onPress={openEditModal}
+              accessibilityRole="button"
+              accessibilityLabel="Edit profile">
               <Icon name="pencil" size={10} color={colors.white} />
             </TouchableOpacity>
           </View>
@@ -275,15 +279,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
           <TouchableOpacity
             style={styles.menuItem}
             activeOpacity={0.8}
-            onPress={() => Alert.alert('Theme', 'App theme is locked to premium dark mode.')}>
+            onPress={() => Alert.alert('Theme', 'App theme is locked to Cinematic Dark.')}>
             <View style={styles.menuItemLeft}>
-              <View style={[styles.menuIconWrapper, {backgroundColor: colors.success}]}>
-                <Icon name="color-palette" size={18} color={colors.white} />
+              <View style={[styles.menuIconWrapper, styles.themeIconWrapper]}>
+                <Icon name="moon-outline" size={18} color={colors.accentPrimary} />
               </View>
               <Text style={styles.menuLabel}>Theme</Text>
             </View>
             <View style={{flexDirection: 'row', alignItems: 'center', gap: 6}}>
-              <Text style={styles.menuValue}>Auto</Text>
+              <Text style={styles.menuValue}>Dark</Text>
               <Icon name="chevron-forward" size={16} color={colors.textSecondary} />
             </View>
           </TouchableOpacity>
@@ -298,19 +302,26 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
           <View style={styles.modalContentCard}>
             <Text style={styles.modalTitle}>Profile Settings</Text>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{maxHeight: 400}}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              style={styles.modalScroll}
+              contentContainerStyle={styles.modalScrollContent}>
               <Text style={styles.modalSubTitle}>Profile Name</Text>
               <TextInput
                 style={styles.nameInput}
                 value={editName}
                 onChangeText={setEditName}
                 placeholder="Enter name"
-                placeholderTextColor={colors.textMuted}
+                placeholderTextColor={colors.textMutedAccessible}
+                selectionColor={colors.accentPrimary}
                 maxLength={25}
               />
 
               <Text style={styles.modalSubTitle}>Choose Avatar</Text>
-              <View style={styles.avatarRow}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.avatarRow}>
                 {BUILTIN_AVATARS.map(avatar => {
                   const isSelected = selectedAvatarId === avatar.id;
                   return (
@@ -320,7 +331,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
                         styles.avatarPickCircle,
                         isSelected && styles.avatarPickCircleActive,
                       ]}
-                      onPress={() => setSelectedAvatarId(avatar.id)}>
+                      onPress={() => setSelectedAvatarId(avatar.id)}
+                      accessibilityRole="button"
+                      accessibilityState={{selected: isSelected}}>
                       <Text style={styles.avatarPickEmoji}>{avatar.emoji}</Text>
                     </TouchableOpacity>
                   );
@@ -330,42 +343,52 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
                     styles.avatarPickCircle,
                     !selectedAvatarId && styles.avatarPickCircleActive,
                   ]}
-                  onPress={() => setSelectedAvatarId(undefined)}>
+                  onPress={() => setSelectedAvatarId(undefined)}
+                  accessibilityRole="button"
+                  accessibilityState={{selected: !selectedAvatarId}}>
                   <Text style={styles.avatarPickInitialsText}>Abc</Text>
                 </TouchableOpacity>
-              </View>
+              </ScrollView>
 
               <Text style={styles.modalSubTitle}>Data & Backup</Text>
-              
-              <TouchableOpacity style={styles.modalActionButton} onPress={handleBackup}>
-                <Icon name="cloud-upload" size={16} color={colors.white} />
-                <Text style={styles.modalActionButtonText}>Backup Library</Text>
-              </TouchableOpacity>
 
-              <TouchableOpacity style={styles.modalActionButton} onPress={handleRestore}>
-                <Icon name="cloud-download" size={16} color={colors.white} />
-                <Text style={styles.modalActionButtonText}>Restore Backup</Text>
-              </TouchableOpacity>
+              <AppButton
+                title="Backup library"
+                onPress={handleBackup}
+                variant="secondary"
+                style={styles.modalAppBtn}
+              />
 
-              <TouchableOpacity style={[styles.modalActionButton, {backgroundColor: colors.elevated}]} onPress={handleClearCache}>
-                <Icon name="trash-bin" size={16} color={colors.white} />
-                <Text style={styles.modalActionButtonText}>Clear Scraper Cache</Text>
-              </TouchableOpacity>
+              <AppButton
+                title="Restore backup"
+                onPress={handleRestore}
+                variant="secondary"
+                style={styles.modalAppBtn}
+              />
+
+              <AppButton
+                title="Clear scraper cache"
+                onPress={handleClearCache}
+                variant="danger"
+                style={styles.modalAppBtn}
+              />
               
               <Text style={styles.modalBackupDesc}>Last backup: {lastBackupStr}</Text>
             </ScrollView>
 
             <View style={styles.modalBtnRow}>
-              <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setIsEditModalVisible(false)}>
-                <Text style={styles.modalCancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.modalSaveBtn}
-                onPress={handleSaveProfile}>
-                <Text style={styles.modalSaveBtnText}>Save</Text>
-              </TouchableOpacity>
+              <AppButton
+                title="Cancel"
+                onPress={() => setIsEditModalVisible(false)}
+                variant="secondary"
+                style={styles.modalFooterBtn}
+              />
+              <AppButton
+                title="Save"
+                onPress={handleSaveProfile}
+                variant="primary"
+                style={styles.modalFooterBtn}
+              />
             </View>
           </View>
         </View>
@@ -393,10 +416,8 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   screenTitle: {
+    ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    ...typography.tokens.bodyMedium,
-    fontSize: 20,
-    fontWeight: '800',
   },
   scrollView: {
     flex: 1,
@@ -424,9 +445,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   avatarText: {
-    color: colors.white,
+    ...typography.getInterFontStyle('700'),
+    color: colors.textPrimary,
     fontSize: 32,
-    fontWeight: '800',
   },
   avatarEmoji: {
     fontSize: 42,
@@ -438,31 +459,29 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.accentPrimary,
     borderWidth: 1.5,
-    borderColor: colors.background,
+    borderColor: colors.bgApp,
     justifyContent: 'center',
     alignItems: 'center',
   },
   profileName: {
+    ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    fontSize: 20,
-    fontWeight: '800',
     marginTop: 4,
   },
   profileEmail: {
-    color: colors.textSecondary,
-    fontSize: 13,
-    fontWeight: '500',
+    ...typography.tokens.metaMedium,
+    color: colors.textMeta,
   },
   statsCard: {
     flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderRadius: 16,
+    backgroundColor: colors.bgSurface,
+    borderRadius: radius.large,
     paddingVertical: 18,
     marginHorizontal: 20,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderSubtle,
     justifyContent: 'space-around',
     alignItems: 'center',
   },
@@ -471,15 +490,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   statValue: {
-    color: colors.white,
-    fontSize: 18,
-    fontWeight: '800',
+    ...typography.tokens.h2,
+    color: colors.textPrimary,
     marginBottom: 4,
   },
   statLabel: {
-    color: colors.textSecondary,
-    fontSize: 11,
-    fontWeight: '600',
+    ...typography.tokens.storageStrip,
+    color: colors.textMutedAccessible,
   },
   statsDivider: {
     width: 1,
@@ -513,31 +530,35 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  themeIconWrapper: {
+    backgroundColor: colors.bgSurfaceHover,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
   menuLabel: {
+    ...typography.tokens.cardTitle,
     color: colors.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
   },
   menuValue: {
-    color: colors.textSecondary,
-    fontSize: 13,
-    fontWeight: '600',
+    ...typography.tokens.metaMedium,
+    color: colors.textMeta,
   },
   logoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.danger,
-    borderRadius: 16,
+    backgroundColor: colors.statusErrorBg,
+    borderWidth: 1,
+    borderColor: colors.statusErrorBorder,
+    borderRadius: radius.large,
     paddingVertical: 14,
     marginHorizontal: 20,
     marginTop: 10,
     gap: 8,
   },
   logoutBtnText: {
-    color: colors.white,
-    fontSize: 14,
-    fontWeight: '800',
+    ...typography.tokens.button,
+    color: colors.statusErrorText,
   },
   modalOverlay: {
     flex: 1,
@@ -548,85 +569,77 @@ const styles = StyleSheet.create({
   },
   modalContentCard: {
     width: '100%',
-    backgroundColor: colors.surface,
+    maxHeight: '85%',
+    backgroundColor: colors.bgSurface,
     borderRadius: radius.card,
     padding: spacing.lg,
     borderWidth: 1,
-    borderColor: colors.border,
-    gap: 16,
+    borderColor: colors.borderSubtle,
+    gap: 12,
+  },
+  modalScroll: {
+    flexGrow: 0,
+  },
+  modalScrollContent: {
+    paddingBottom: 8,
   },
   modalTitle: {
+    ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    fontSize: 18,
-    fontWeight: '800',
-    marginBottom: 8,
+    marginBottom: 4,
   },
   nameInput: {
+    ...typography.getInterFontStyle('500'),
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderSubtle,
     borderRadius: radius.sm,
     padding: spacing.sm,
     color: colors.textPrimary,
-    backgroundColor: colors.elevated,
-    fontSize: 14,
-    fontWeight: '600',
+    backgroundColor: colors.bgSurfaceHover,
+    fontSize: typography.sizes.sm,
+    minHeight: 44,
   },
   modalSubTitle: {
-    color: colors.textSecondary,
-    fontSize: 11,
-    fontWeight: '700',
+    ...typography.tokens.sectionLabel,
+    color: colors.textMutedAccessible,
     marginTop: 12,
     marginBottom: 6,
-    letterSpacing: 0.5,
   },
   avatarRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-    justifyContent: 'center',
+    gap: 10,
+    alignItems: 'center',
     paddingVertical: 8,
+    paddingHorizontal: 2,
   },
   avatarPickCircle: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: colors.elevated,
+    backgroundColor: colors.bgSurfaceHover,
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 2,
-    borderColor: 'transparent',
+    borderWidth: 1.5,
+    borderColor: colors.borderSubtle,
   },
   avatarPickCircleActive: {
-    borderColor: colors.primary,
-    backgroundColor: `${colors.primary}26`,
+    borderColor: colors.accentPrimary,
+    backgroundColor: colors.accentPrimaryBg,
   },
   avatarPickEmoji: {
     fontSize: 20,
   },
   avatarPickInitialsText: {
+    ...typography.tokens.metaMedium,
     color: colors.textPrimary,
-    fontSize: 12,
-    fontWeight: '700',
   },
-  modalActionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primary,
-    borderRadius: radius.sm,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+  modalAppBtn: {
     marginBottom: 10,
-    gap: 10,
-  },
-  modalActionButtonText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
+    width: '100%',
   },
   modalBackupDesc: {
-    color: colors.textSecondary,
-    fontSize: 11,
-    fontWeight: '600',
+    ...typography.tokens.storageStrip,
+    color: colors.textMutedAccessible,
     textAlign: 'center',
     marginTop: 4,
   },
@@ -634,26 +647,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     gap: 12,
-    marginTop: 12,
+    marginTop: 8,
   },
-  modalCancelBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-  },
-  modalCancelBtnText: {
-    color: colors.textSecondary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  modalSaveBtn: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.sm,
-    paddingVertical: 8,
-    paddingHorizontal: 20,
-  },
-  modalSaveBtnText: {
-    color: colors.white,
-    fontSize: 14,
-    fontWeight: '700',
+  modalFooterBtn: {
+    flex: 1,
+    minWidth: 0,
   },
 });

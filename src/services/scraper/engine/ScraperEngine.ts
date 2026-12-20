@@ -28,6 +28,7 @@ export class ScraperEngine {
     error?: any,
   ) => void;
   private initTimeout?: ReturnType<typeof setTimeout>;
+  private postClickGraceTimeout?: ReturnType<typeof setTimeout>;
   private isActionPending = false;
   private isClickAcknowledged = false;
   private webViewLoading = false;
@@ -152,6 +153,7 @@ export class ScraperEngine {
     this.activeCommandId = null;
     this.dispatchedCommandId = null;
     this.clearActionTransitionTimeout();
+    this.clearPostClickGraceTimeout();
 
     const scraper =
       require('../../scraper.service').ScraperService.getInstance();
@@ -178,7 +180,14 @@ export class ScraperEngine {
       return;
     }
 
-    // Force reset pending lock for high-priority page lifecycle transitions
+    // Force reset pending lock for high-priority page lifecycle transitions,
+    // except redundant load_end while already polling a mediator timer
+    const isTimerWaiting =
+      this.session.data.currentState === 'MEDIATOR_WAITING_TIMER';
+    if (reason === 'load_end' && isTimerWaiting && this.pendingFingerprintScan) {
+      return;
+    }
+
     const isPriorityLifecycle =
       reason.startsWith('init_scan') ||
       reason.startsWith('load_end') ||
@@ -248,7 +257,7 @@ export class ScraperEngine {
     const scraper =
       require('../../scraper.service').ScraperService.getInstance();
     scraper.log(
-      `[ScraperEngine] ACTION_RUNNING started commandId=${commandId} action="${actionText}" fingerprint=${fingerprint} timeout=10000ms`,
+      `[ScraperEngine] ACTION_RUNNING started commandId=${commandId} action="${actionText}" fingerprint=${fingerprint} timeout=6000ms`,
     );
 
     this.actionTransitionTimeout = setTimeout(() => {
@@ -265,7 +274,7 @@ export class ScraperEngine {
         }
 
         scraper.log(
-          `[ScraperEngine] Bounded action transition timeout (10s) reached action="${actionText}" commandId=${commandId} fingerprint=${fingerprint} resetting isActionPending`,
+          `[ScraperEngine] Bounded action transition timeout (6s) reached action="${actionText}" commandId=${commandId} fingerprint=${fingerprint} resetting isActionPending`,
         );
 
         if (!this.isClickAcknowledged) {
@@ -288,25 +297,32 @@ export class ScraperEngine {
           strategy: this.session.data.activeStrategyName || 'Unknown',
           action: 'ACTION_TRANSITION_TIMEOUT',
           confidence: 0.1,
-          details: `Bounded action transition timeout (10s) reached for action "${actionText}"`,
+          details: `Bounded action transition timeout (6s) reached for action "${actionText}"`,
           pendingCommand: commandId,
           pendingAction: actionText,
           webViewLoading: this.webViewLoading,
-          actionTransitionElapsedMs: 10000,
+          actionTransitionElapsedMs: 6000,
         });
 
-        this.finishAction('action_transition_timeout_10s', commandId);
+        this.finishAction('action_transition_timeout_6s', commandId);
         if (this.session.data.currentState === 'ACTION_RUNNING') {
           this.session.updateState('CLASSIFYING');
         }
       }
-    }, 10000);
+    }, 6000);
   }
 
   private clearActionTransitionTimeout(): void {
     if (this.actionTransitionTimeout) {
       clearTimeout(this.actionTransitionTimeout);
       this.actionTransitionTimeout = undefined;
+    }
+  }
+
+  private clearPostClickGraceTimeout(): void {
+    if (this.postClickGraceTimeout) {
+      clearTimeout(this.postClickGraceTimeout);
+      this.postClickGraceTimeout = undefined;
     }
   }
 
@@ -514,6 +530,7 @@ export class ScraperEngine {
     this.eventBus.clear();
     this.session = null;
     this.clearActionTransitionTimeout();
+    this.clearPostClickGraceTimeout();
     this.resetPendingFingerprintScan();
     this.clickHistory.clearTimedOutAction();
     this.isActionPending = false;
@@ -578,7 +595,8 @@ export class ScraperEngine {
       scraper.log(
         `[ScraperEngine] Button click acknowledged by agent: selector="${btnEv.buttonSelector}" text="${btnEv.buttonText}".`,
       );
-      setTimeout(() => {
+      this.clearPostClickGraceTimeout();
+      this.postClickGraceTimeout = setTimeout(() => {
         if (this.isActionPending && this.activeCommandId === commandId) {
           this.finishAction('post_click_grace_period', commandId || undefined);
           if (
@@ -588,7 +606,7 @@ export class ScraperEngine {
             this.session.updateState('CLASSIFYING');
           }
         }
-      }, 1500);
+      }, 700);
     });
 
     this.eventBus.subscribe('CLICK_FAILED', event => {
@@ -700,6 +718,22 @@ export class ScraperEngine {
     });
 
     this.eventBus.subscribe('DOM_MUTATED', () => {
+      if (this.isActionPending && this.isClickAcknowledged && !this.webViewLoading) {
+        const commandId = this.activeCommandId;
+        this.clearPostClickGraceTimeout();
+        this.postClickGraceTimeout = setTimeout(() => {
+          if (this.isActionPending && this.activeCommandId === commandId) {
+            this.finishAction('post_click_dom_mutated', commandId || undefined);
+            if (
+              this.session &&
+              this.session.data.currentState === 'ACTION_RUNNING'
+            ) {
+              this.session.updateState('CLASSIFYING');
+            }
+          }
+        }, 150);
+        return;
+      }
       this.requestFingerprintScan('dom_mutation');
     });
 
@@ -740,7 +774,11 @@ export class ScraperEngine {
         );
       }
 
-      if (ev.candidateLogs && ev.candidateLogs.length > 0) {
+      const shouldVerboseLog =
+        changed ||
+        this.session.data.currentState !== 'MEDIATOR_WAITING_TIMER';
+
+      if (shouldVerboseLog && ev.candidateLogs && ev.candidateLogs.length > 0) {
         scraper.log('[ScraperEngine] Candidate scan details:');
         ev.candidateLogs.forEach((l: any) => {
           scraper.log(
@@ -751,17 +789,19 @@ export class ScraperEngine {
       }
 
       if (!ev.candidates || ev.candidates.length === 0) {
-        scraper.log(
-          '[ScraperEngine] No actionable candidate elements discovered.',
-        );
-        if (ev.compactSnapshot) {
+        if (shouldVerboseLog) {
           scraper.log(
-            `[ScraperEngine] Compact DOM Snapshot:\n${JSON.stringify(
-              ev.compactSnapshot,
-              null,
-              2,
-            )}`,
+            '[ScraperEngine] No actionable candidate elements discovered.',
           );
+          if (ev.compactSnapshot) {
+            scraper.log(
+              `[ScraperEngine] Compact DOM Snapshot:\n${JSON.stringify(
+                ev.compactSnapshot,
+                null,
+                2,
+              )}`,
+            );
+          }
         }
       } else {
         scraper.log(
@@ -975,7 +1015,7 @@ export class ScraperEngine {
         scraper.log(
           `[ScraperEngine] State is MEDIATOR_IDLE. Scheduling rescan (${idleCount}/3)...`,
         );
-        this.enqueueSingleFingerprintScan('idle_scan', 1500);
+        this.enqueueSingleFingerprintScan('idle_scan', 750);
       } else {
         scraper.log(
           `[ScraperEngine] State MEDIATOR_IDLE unchanged after 3 scans on ${this.session.data.currentUrl} (fp: ${currentFp}). Suppressing further idle scans.`,
@@ -1037,7 +1077,7 @@ export class ScraperEngine {
           scraper.log(
             `[ScraperEngine] MEDIATOR_READY with 0 candidates on ${normalizedUrl}. Rescanning (${emptyCount}/4)...`,
           );
-          this.enqueueSingleFingerprintScan('idle_scan', 1500);
+          this.enqueueSingleFingerprintScan('idle_scan', 750);
           return;
         }
 
@@ -1053,17 +1093,17 @@ export class ScraperEngine {
         const currentCount = (this.fpLoopCount.get(fpKey) || 0) + 1;
         this.fpLoopCount.set(fpKey, currentCount);
 
-        if (currentCount <= 5) {
+        if (currentCount <= 4) {
           scraper.log(
-            `[ScraperEngine] Candidates on ${normalizedUrl} previously clicked. Waiting for DOM update/timer (attempt ${currentCount}/5)...`,
+            `[ScraperEngine] Candidates on ${normalizedUrl} previously clicked. Waiting for DOM update/timer (attempt ${currentCount}/4)...`,
           );
           this.session.updateState('MEDIATOR_IDLE');
-          this.enqueueSingleFingerprintScan('idle_loop_wait', 1500);
+          this.enqueueSingleFingerprintScan('idle_loop_wait', 800);
           return;
         }
 
         scraper.log(
-          `[ScraperEngine] ACTION_LOOP_DETECTED: All ${candidates.length} candidates on ${normalizedUrl} unchanged after 5 checks. Failing session.`,
+          `[ScraperEngine] ACTION_LOOP_DETECTED: All ${candidates.length} candidates on ${normalizedUrl} unchanged after 4 checks. Failing session.`,
         );
         this.session.addWarning(
           `ACTION_LOOP_DETECTED: All candidates on ${normalizedUrl} have been previously clicked.`,

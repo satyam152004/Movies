@@ -6,6 +6,21 @@ function safeResolveUrl(url: string, baseUrl: string): string {
   return resolveRelativeUrl(url, baseUrl);
 }
 
+function sanitizeSpecToken(raw: string): string {
+  const cleaned = raw
+    .replace(/[:|]\s*$/, '')
+    .replace(/^["'\s,]+|["'\s,]+$/g, '')
+    .trim();
+  if (
+    !cleaned ||
+    !/[\p{L}\p{N}]/u.test(cleaned) ||
+    /^(n\/a|na|none|null|undefined)$/i.test(cleaned)
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
 /**
  * Parses individual movie detail pages to extract complete metadata and link sheets
  */
@@ -38,19 +53,68 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
   });
 
   const pageBody = $('.page-body, main, #main, article').first();
-  const bodyText = pageBody.text();
+  // Exclude inline scripts/styles so JSON/JS tokens never leak into metadata regex matches
+  const cleanBody = pageBody.clone();
+  cleanBody.find('script, style, noscript, template').remove();
+  const bodyText = cleanBody.text();
+
+  const extractBestImageUrl = ($img: cheerio.Cheerio<any>): string => {
+    const parentHref = $img.closest('a').attr('href') || '';
+    if (
+      parentHref &&
+      /\.(jpe?g|png|webp)(\?.*)?$/i.test(parentHref) &&
+      !/whatsapp\.com|t\.me|telegram\.|how-to-download|instagram\.com|facebook\.com/i.test(
+        parentHref,
+      )
+    ) {
+      return safeResolveUrl(parentHref, pageUrl);
+    }
+
+    const srcset =
+      $img.attr('data-srcset') ||
+      $img.attr('data-lazy-srcset') ||
+      $img.attr('srcset') ||
+      '';
+    if (srcset) {
+      let bestUrl = '';
+      let bestWidth = 0;
+      for (const part of srcset.split(',')) {
+        const tokens = part.trim().split(/\s+/);
+        const candidateUrl = tokens[0];
+        if (!candidateUrl || candidateUrl.startsWith('data:')) {
+          continue;
+        }
+        const widthMatch = tokens[1]?.match(/^(\d+)w$/i);
+        const width = widthMatch ? parseInt(widthMatch[1], 10) : 0;
+        if (!bestUrl || width > bestWidth) {
+          bestUrl = candidateUrl;
+          bestWidth = width;
+        }
+      }
+      if (bestUrl) {
+        return safeResolveUrl(bestUrl, pageUrl);
+      }
+    }
+
+    const rawSrc =
+      $img.attr('data-src') ||
+      $img.attr('data-lazy-src') ||
+      $img.attr('data-original') ||
+      $img.attr('src') ||
+      '';
+    if (!rawSrc || rawSrc.startsWith('data:')) {
+      return '';
+    }
+    return safeResolveUrl(rawSrc, pageUrl);
+  };
 
   // 4. Poster Image
-  let imageUrl =
-    pageBody
-      .find('img.aligncenter, img[class*="aligncenter"]')
-      .first()
-      .attr('src') ||
-    pageBody.find('img').first().attr('src') ||
-    '';
-  if (imageUrl) {
-    imageUrl = safeResolveUrl(imageUrl, pageUrl);
-  }
+  const $posterImg = pageBody
+    .find('img.aligncenter, img[class*="aligncenter"]')
+    .first();
+  const imageUrl =
+    ($posterImg.length > 0 ? extractBestImageUrl($posterImg) : '') ||
+    extractBestImageUrl(pageBody.find('img').first());
 
   // Helper to extract fields using text matching
   const extractSpec = (regex: RegExp): string => {
@@ -80,7 +144,7 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
           val = val.substring(0, index);
         }
       }
-      return val.replace(/[:|]\s*$/, '').trim();
+      return sanitizeSpecToken(val);
     }
     return '';
   };
@@ -90,7 +154,7 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
   const genres = genresStr
     ? genresStr
         .split(/[|,/]/)
-        .map(g => g.trim())
+        .map(sanitizeSpecToken)
         .filter(Boolean)
     : [];
 
@@ -100,7 +164,7 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
   const stars = starsStr
     ? starsStr
         .split(/[,|]/)
-        .map(s => s.trim())
+        .map(sanitizeSpecToken)
         .filter(Boolean)
     : [];
 
@@ -165,17 +229,7 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
       return;
     }
 
-    const rawSrc =
-      $img.attr('data-src') ||
-      $img.attr('data-lazy-src') ||
-      $img.attr('data-original') ||
-      $img.attr('src') ||
-      '';
-    if (!rawSrc || rawSrc.startsWith('data:')) {
-      return;
-    }
-
-    const fullUrl = safeResolveUrl(rawSrc, pageUrl);
+    const fullUrl = extractBestImageUrl($img);
     if (!fullUrl || fullUrl === imageUrl) {
       return;
     }
@@ -317,6 +371,74 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
     }
   });
 
+  const extractYouTubeKey = (rawUrl: string): string | null => {
+    if (!rawUrl) {
+      return null;
+    }
+    const match = rawUrl.match(
+      /(?:youtube(?:-nocookie)?\.com\/(?:embed\/|watch\?(?:.*&)?v=)|youtu\.be\/)([A-Za-z0-9_-]{11})(?:[?&#/]|$)/i,
+    );
+    return match ? match[1] : null;
+  };
+
+  const scrapedVideos: {
+    key: string;
+    name: string;
+    type: string;
+    source: 'scraped';
+  }[] = [];
+  const excludedTrailerContext =
+    /tutorial|how\s*to\s*download|download\s*guide|review|promo|ad-|hubcloud|telegram|t\.me|whatsapp/i;
+  const trailerContextPattern = /\b(trailer|teaser)\b/i;
+
+  pageBody.find('iframe[src], a[href]').each((_, el) => {
+    const $el = $(el);
+    const rawUrl = $el.attr('src') || $el.attr('href') || '';
+    const key = extractYouTubeKey(rawUrl);
+    if (!key || scrapedVideos.some(v => v.key === key)) {
+      return;
+    }
+
+    const ownContext = [
+      $el.attr('title') || '',
+      $el.attr('alt') || '',
+      $el.attr('aria-label') || '',
+      $el.attr('class') || '',
+      $el.attr('id') || '',
+      $el.text() || '',
+    ].join(' ');
+    const prevHeading =
+      $el.prev('h1, h2, h3, h4, p, strong').text() ||
+      $el
+        .closest('p, section, figure, div:not(.page-body)')
+        .prev('h1, h2, h3, h4, p, strong')
+        .text() ||
+      '';
+    const localContainerText = $el
+      .closest('p, figure, span')
+      .text() || '';
+    const combinedContext = `${ownContext} ${prevHeading} ${localContainerText}`.trim();
+
+    if (
+      excludedTrailerContext.test(rawUrl) ||
+      excludedTrailerContext.test(ownContext) ||
+      excludedTrailerContext.test(localContainerText)
+    ) {
+      return;
+    }
+    if (!trailerContextPattern.test(combinedContext)) {
+      return;
+    }
+
+    const isTeaser = /\bteaser\b/i.test(combinedContext);
+    scrapedVideos.push({
+      key,
+      name: isTeaser ? 'Teaser' : 'Trailer',
+      type: isTeaser ? 'Teaser' : 'Trailer',
+      source: 'scraped',
+    });
+  });
+
   return {
     title,
     url: pageUrl,
@@ -331,6 +453,12 @@ export function parseMovieDetail(html: string, pageUrl: string): MovieDetail {
     screenshots,
     downloadLinks,
     storyline: storyline || undefined,
+    ...(scrapedVideos.length > 0
+      ? {
+          trailerKey: scrapedVideos[0].key,
+          videos: scrapedVideos,
+        }
+      : {}),
   };
 }
 

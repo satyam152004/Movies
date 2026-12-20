@@ -1,8 +1,7 @@
 import React from 'react';
 import {View, Text, StyleSheet} from 'react-native';
-import {movieTheme} from './theme';
 import {movieStyles} from './styles';
-import {typography} from '../../theme';
+import {colors, typography} from '../../theme';
 
 interface CrewMember {
   name: string;
@@ -62,18 +61,11 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   crewJob: {
-    ...typography.tokens.label,
-
-    color: movieTheme.colors.secondary,
-    
-    fontWeight: movieTheme.typography.weights.bold,
-    letterSpacing: 0.5,
+    ...typography.tokens.sectionLabel,
+    color: colors.textMuted,
   },
   crewName: {
-    ...typography.tokens.secondary,
-
-    color: movieTheme.colors.text,
-    
-    fontWeight: movieTheme.typography.weights.semibold,
+    ...typography.tokens.cardTitle,
+    color: colors.textPrimary,
   },
 });

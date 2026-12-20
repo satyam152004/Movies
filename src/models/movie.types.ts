@@ -1,4 +1,4 @@
-import { CatalogItem } from '../data/models';
+import { CatalogItem, TrailerVideo } from '../data/models';
 
 export interface MovieRelease {
   url: string;
@@ -23,6 +23,7 @@ export interface MovieGroup {
   releases: MovieRelease[];
   representativeItem: CatalogItem;
   trailerKey?: string;
+  videos?: TrailerVideo[];
 }
 
 export interface WatchProgress {

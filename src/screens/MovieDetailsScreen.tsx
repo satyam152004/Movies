@@ -19,11 +19,12 @@ import {
 } from 'react-native';
 import {WebView} from 'react-native-webview';
 import Icon from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import {CacheStorage} from '../services/storage/cache.storage';
 
 const {width: SCREEN_WIDTH} = Dimensions.get('window');
 
-import {movieTheme} from '../components/movie/theme';
+import {colors, radius, typography, layout} from '../theme';
 import {MovieHero} from '../components/movie/MovieHero';
 import {MovieInfo} from '../components/movie/MovieInfo';
 import {MovieActionButtons} from '../components/movie/MovieActionButtons';
@@ -37,14 +38,25 @@ import {TrailerPlayerModal, ActiveTab} from '../components/media/TrailerPlayerMo
 
 import {MovieDetail, DownloadLink, CatalogItem} from '../data/models';
 import {ScraperService} from '../services/scraper.service';
+import {getPrimaryTrailerInfo} from '../services/tmdb.service';
+import {
+  DownloadPreparationService,
+  DownloadPrepState,
+} from '../services/downloadPreparation.service';
 import {formatDisplayTitle} from '../utils/formatDisplayTitle';
 import {BackButton} from '../components/navigation/BackButton';
-import {typography} from '../theme';
 
 interface MovieDetailsScreenProps {
   movie: MovieDetail & { loadError?: string };
   onBack: () => void;
-  onStartDownload: (title: string, size: string, url: string) => void;
+  onStartDownload: (
+    title: string,
+    size: string,
+    url: string,
+    imageUrl?: string,
+    moviePageUrl?: string,
+    resolution?: string,
+  ) => void;
   isWatchlisted?: boolean;
   onToggleWatchlist?: () => void;
   isLoading?: boolean;
@@ -70,34 +82,47 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
 }) => {
   // Scraper State Preservation & Downloads Visibility
   const [isDownloadsVisible, setIsDownloadsVisible] = useState<boolean>(false);
-  const [resolvingUrl, setResolvingUrl] = useState<string | null>(null);
-  const [resolvingMirrorUrl, setResolvingMirrorUrl] = useState<string | null>(
-    null,
+  const [prepState, setPrepState] = useState<DownloadPrepState>(() =>
+    DownloadPreparationService.getInstance().getState(),
   );
-  const [resolvingFinalUrl, setResolvingFinalUrl] = useState<string | null>(
-    null,
-  );
-  const [resolvingServerUrl, setResolvingServerUrl] = useState<string | null>(
-    null,
-  );
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [lastSelectedLink, setLastSelectedLink] = useState<DownloadLink | null>(
-    null,
-  );
-  const [resolutionStatusText, setResolutionStatusText] = useState<
-    string | null
-  >(null);
-  const [countdownSeconds, setCountdownSeconds] = useState<number | null>(
-    null,
-  );
-  const [totalCountdownSeconds, setTotalCountdownSeconds] = useState<
-    number | null
-  >(null);
+
+  useEffect(() => {
+    const prep = DownloadPreparationService.getInstance();
+    const unsub = prep.subscribe(setPrepState);
+    return () => {
+      unsub();
+      if (prep.getState().isPreparing) {
+        prep.minimizeToBackground();
+      }
+    };
+  }, []);
+
+  const isThisMoviePrep = prepState.movie?.url === movie.url;
+  const isAnyResolving = prepState.isPreparing;
+  const resolvingUrl = isThisMoviePrep ? prepState.resolvingUrl : null;
+  const resolvingMirrorUrl = isThisMoviePrep
+    ? prepState.resolvingMirrorUrl
+    : null;
+  const resolvingFinalUrl = isThisMoviePrep
+    ? prepState.resolvingFinalUrl
+    : null;
+  const resolvingServerUrl = isThisMoviePrep
+    ? prepState.resolvingServerUrl
+    : null;
+  const downloadError = isThisMoviePrep ? prepState.error : null;
+  const blockedBrowserUrl = isThisMoviePrep
+    ? prepState.blockedBrowserUrl
+    : null;
+  const lastSelectedLink = isThisMoviePrep ? prepState.link : null;
+  const resolutionStatusText = isThisMoviePrep ? prepState.statusText : null;
+  const countdownSeconds = isThisMoviePrep ? prepState.countdownSeconds : null;
+  const totalCountdownSeconds = isThisMoviePrep
+    ? prepState.totalCountdownSeconds
+    : null;
 
   const browserFallbackTriggered = useRef<boolean>(false);
   const interactiveBrowserTriggered = useRef<boolean>(false);
   const interactiveDownloadTriggeredRef = useRef<boolean>(false);
-  const resolutionSessionIdRef = useRef<number>(0);
 
   const [interactiveUrl, setInteractiveUrl] = useState<string | null>(null);
   const [canGoBack, setCanGoBack] = useState<boolean>(false);
@@ -105,7 +130,10 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   const [isBrowserLoading, setIsBrowserLoading] = useState<boolean>(false);
   const [preservedSize, setPreservedSize] = useState<string>('Unknown Size');
 
-  const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
+  const [galleryState, setGalleryState] = useState<{
+    images: string[];
+    index: number;
+  } | null>(null);
   const [isTrailerVisible, setIsTrailerVisible] = useState<boolean>(false);
   const galleryFlatListRef = useRef<FlatList>(null);
   const [allCatalogItems, setAllCatalogItems] = useState<CatalogItem[]>([]);
@@ -132,22 +160,22 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   // Animation values
   const scrollY = useRef(new Animated.Value(0)).current;
   const lastScrollY = useRef(0);
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<any>(null);
 
   const headerBgOpacity = scrollY.interpolate({
-    inputRange: [0, 120],
+    inputRange: [80, 180],
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
 
   const headerBorderOpacity = scrollY.interpolate({
-    inputRange: [0, 120],
+    inputRange: [120, 180],
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
 
   const titleOpacity = scrollY.interpolate({
-    inputRange: [60, 120],
+    inputRange: [170, 230],
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
@@ -181,7 +209,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   const handleScroll = Animated.event(
     [{nativeEvent: {contentOffset: {y: scrollY}}}],
     {
-      useNativeDriver: false,
+      useNativeDriver: true,
       listener: (event: any) => {
         const currentY = event.nativeEvent.contentOffset.y;
         lastScrollY.current = currentY;
@@ -189,12 +217,8 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
     },
   );
 
-  const isAnyResolving = !!(
-    resolvingUrl ||
-    resolvingMirrorUrl ||
-    resolvingFinalUrl ||
-    resolvingServerUrl
-  );
+  const isDownloadsModalVisible =
+    isDownloadsVisible || (prepState.isSheetVisible && isThisMoviePrep);
 
   // Scraper core operations
   const handleClose = useCallback(() => {
@@ -214,8 +238,8 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         }
 
         // B. Image gallery slider modal
-        if (galleryIndex !== null) {
-          setGalleryIndex(null);
+        if (galleryState !== null) {
+          setGalleryState(null);
           return true;
         }
 
@@ -226,7 +250,10 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         }
 
         // D. Downloads bottom sheet
-        if (isDownloadsVisible) {
+        if (isDownloadsModalVisible) {
+          if (prepState.isPreparing) {
+            DownloadPreparationService.getInstance().minimizeToBackground();
+          }
           setIsDownloadsVisible(false);
           return true;
         }
@@ -243,9 +270,10 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   }, [
     childBackHandlerRef,
     interactiveUrl,
-    galleryIndex,
+    galleryState,
     isTrailerVisible,
-    isDownloadsVisible,
+    isDownloadsModalVisible,
+    prepState.isPreparing,
     handleClose,
   ]);
 
@@ -318,10 +346,6 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
 
   const handleLinkPress = useCallback(
     async (link: DownloadLink) => {
-      if (isAnyResolving) {
-        return;
-      }
-
       if (link.type === 'watch') {
         Linking.canOpenURL(link.url).then(supported => {
           if (supported) {
@@ -331,303 +355,51 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         return;
       }
 
-      setDownloadError(null);
-      setLastSelectedLink(link);
-      setResolutionStatusText('Checking download source…');
-      setCountdownSeconds(null);
-      setTotalCountdownSeconds(null);
+      const prep = DownloadPreparationService.getInstance();
+      if (prep.getState().isPreparing) {
+        setIsDownloadsVisible(true);
+        prep.expandSheet();
+        return;
+      }
+
       browserFallbackTriggered.current = false;
       interactiveBrowserTriggered.current = false;
       interactiveDownloadTriggeredRef.current = false;
-      resolutionSessionIdRef.current += 1;
-      const sessionId = resolutionSessionIdRef.current;
 
-      const originalPortalUrl = link.url;
-      setResolvingUrl(originalPortalUrl);
-      const scraper = ScraperService.getInstance();
-      const size = link.size || 'Unknown Size';
-
-      const unsubscribeProgress = scraper.onResolutionProgress(event => {
-        if (sessionId === resolutionSessionIdRef.current) {
-          setResolutionStatusText(event.statusText);
-          if (event.countdownSeconds !== undefined) {
-            setCountdownSeconds(event.countdownSeconds);
-          }
-          if (event.totalCountdownSeconds !== undefined) {
-            setTotalCountdownSeconds(event.totalCountdownSeconds);
-          }
-        }
-      });
-
-      try {
-        // Step 1: Resolve mirrors page
-        const scrapedMirrors = await scraper.scrapeDownloadPage(
-          originalPortalUrl,
-        );
-        if (sessionId !== resolutionSessionIdRef.current) {
-          return;
-        }
-
-        if (!scrapedMirrors || scrapedMirrors.length === 0) {
-          if (scraper.isDirectFileUrl(originalPortalUrl)) {
-            scraper.log(
-              `[DownloadFlow] Direct URL detected: ${originalPortalUrl}`,
-              'info',
-            );
-            scraper.log(
-              `[DownloadFlow] Starting download: ${movie.title}`,
-              'success',
-            );
-            onStartDownload(movie.title, size, originalPortalUrl);
-            setIsDownloadsVisible(false);
-          } else {
-            scraper.log(
-              `[DownloadFlow] Resolution failed for portal URL: ${originalPortalUrl}`,
-              'warn',
-            );
-            setDownloadError(
-              'Unable to prepare download.\nThis source requires additional verification.',
-            );
-          }
-          setResolvingUrl(null);
-          return;
-        }
-
-        // Step 2: Try up to 3 extracted mirrors until one yields direct links or a direct file URL
-        let resolvedMirrorForStep3: {label: string; url: string} | null = null;
-        let scrapedDirect: {label: string; url: string}[] = [];
-        let lastMirrorError: any = null;
-
-        for (const candidateMirror of scrapedMirrors.slice(0, 3)) {
-          if (sessionId !== resolutionSessionIdRef.current) {
-            return;
-          }
-
-          setResolvingUrl(null);
-          setResolvingMirrorUrl(candidateMirror.url);
-          scraper.log(
-            `[DownloadFlow] Mirror received: ${candidateMirror.url}`,
-            'info',
-          );
-
-          if (scraper.isDirectFileUrl(candidateMirror.url)) {
-            scraper.log(
-              `[DownloadFlow] Direct URL detected: ${candidateMirror.url}`,
-              'info',
-            );
-            scraper.log(
-              `[DownloadFlow] Starting download: ${movie.title}`,
-              'success',
-            );
-            onStartDownload(movie.title, size, candidateMirror.url);
-            setIsDownloadsVisible(false);
-            setResolvingMirrorUrl(null);
-            return;
-          }
-
-          scraper.log(
-            `[DownloadFlow] Resolving mirror: ${candidateMirror.url}`,
-            'info',
-          );
-          try {
-            const directCandidates = await scraper.scrapeDirectDownloadPage(
-              candidateMirror.url,
-            );
-            if (sessionId !== resolutionSessionIdRef.current) {
-              return;
-            }
-            if (directCandidates && directCandidates.length > 0) {
-              resolvedMirrorForStep3 = candidateMirror;
-              scrapedDirect = directCandidates;
-              break;
-            }
-          } catch (mirrorErr: any) {
-            if (sessionId !== resolutionSessionIdRef.current) {
-              return;
-            }
-            lastMirrorError = mirrorErr;
-            scraper.log(
-              `[DownloadFlow] Mirror attempt failed (${candidateMirror.url}): ${
-                mirrorErr?.message || 'Unknown error'
-              }`,
-              'warn',
-            );
-          }
-        }
-
-        if (!resolvedMirrorForStep3 || scrapedDirect.length === 0) {
-          if (lastMirrorError) {
-            throw lastMirrorError;
-          }
-          scraper.log(
-            `[DownloadFlow] Resolution failed: ${
-              scrapedMirrors[0]?.url || originalPortalUrl
-            }`,
-            'warn',
-          );
-          setDownloadError(
-            'Unable to prepare download.\nThis source requires additional verification.',
-          );
-          setResolvingMirrorUrl(null);
-          return;
-        }
-
-        // Step 3–5: Try up to 4 direct link candidates until one yields a playable/downloadable file URL
-        const startResolvedDownload = (resolvedUrl: string) => {
-          scraper.log(
-            `[DownloadFlow] Resolution successful: ${resolvedUrl}`,
-            'success',
-          );
-          scraper.log(
-            `[DownloadFlow] Starting download: ${movie.title}`,
-            'success',
-          );
-          onStartDownload(movie.title, size, resolvedUrl);
+      await prep.startPreparation(
+        {
+          title: movie.title,
+          url: movie.url,
+          imageUrl: movie.imageUrl,
+        },
+        link,
+        (title, size, resolvedUrl, imageUrl, moviePageUrl, resolution) => {
           setIsDownloadsVisible(false);
-          setResolvingMirrorUrl(null);
-          setResolvingFinalUrl(null);
-          setResolvingServerUrl(null);
-        };
-
-        let lastDirectError: any = null;
-
-        for (const directLink of scrapedDirect.slice(0, 4)) {
-          if (sessionId !== resolutionSessionIdRef.current) {
-            return;
-          }
-
-          setResolvingMirrorUrl(null);
-          setResolvingServerUrl(null);
-          setResolvingFinalUrl(directLink.url);
-
-          if (scraper.isDirectFileUrl(directLink.url)) {
-            startResolvedDownload(directLink.url);
-            return;
-          }
-
-          // Step 4: Resolve intermediate cloud servers / generator page
-          scraper.log(
-            `[DownloadFlow] Resolving intermediate link: ${directLink.url}`,
-            'info',
+          onStartDownload(
+            title,
+            size,
+            resolvedUrl,
+            imageUrl,
+            moviePageUrl,
+            resolution,
           );
-          let scrapedFinal: {label: string; url: string}[] = [];
-          try {
-            scrapedFinal = await scraper.scrapeDirectDownloadPage(
-              directLink.url,
-            );
-          } catch (directErr: any) {
-            if (sessionId !== resolutionSessionIdRef.current) {
-              return;
-            }
-            lastDirectError = directErr;
-            scraper.log(
-              `[DownloadFlow] Direct candidate failed (${directLink.url}): ${
-                directErr?.message || 'Unknown error'
-              }`,
-              'warn',
-            );
-            continue;
-          }
-
-          if (sessionId !== resolutionSessionIdRef.current) {
-            return;
-          }
-
-          if (!scrapedFinal || scrapedFinal.length === 0) {
-            scraper.log(
-              `[DownloadFlow] No links extracted from: ${directLink.url}`,
-              'warn',
-            );
-            continue;
-          }
-
-          // Step 5: Resolve final direct file host URL across returned servers
-          for (const serverLink of scrapedFinal.slice(0, 3)) {
-            if (sessionId !== resolutionSessionIdRef.current) {
-              return;
-            }
-
-            setResolvingFinalUrl(null);
-            setResolvingServerUrl(serverLink.url);
-
-            if (scraper.isDirectFileUrl(serverLink.url)) {
-              startResolvedDownload(serverLink.url);
-              return;
-            }
-
-            try {
-              const resolvedDirect = await scraper.scrapeDirectFileHost(
-                serverLink.url,
-              );
-              if (sessionId !== resolutionSessionIdRef.current) {
-                return;
-              }
-              if (resolvedDirect && scraper.isDirectFileUrl(resolvedDirect)) {
-                startResolvedDownload(resolvedDirect);
-                return;
-              }
-            } catch (hostErr: any) {
-              if (sessionId !== resolutionSessionIdRef.current) {
-                return;
-              }
-              lastDirectError = hostErr;
-              scraper.log(
-                `[DownloadFlow] File host failed (${serverLink.url}): ${
-                  hostErr?.message || 'Unknown error'
-                }`,
-                'warn',
-              );
-            }
-          }
-        }
-
-        if (lastDirectError) {
-          throw lastDirectError;
-        }
-        scraper.log(
-          '[DownloadFlow] Resolution failed: Could not obtain direct download URL',
-          'warn',
-        );
-        setDownloadError(
-          'Unable to prepare download.\nThis source requires additional verification.',
-        );
-        setResolvingFinalUrl(null);
-        setResolvingServerUrl(null);
-      } catch (err: any) {
-        if (sessionId !== resolutionSessionIdRef.current) {
-          return;
-        }
-
-        let errorMsg = err?.message || 'Unable to prepare download.';
-        if (
-          err &&
-          (err.type === 'PORTAL_ACCESS_DENIED' ||
-            err.type === 'INTERACTIVE_BROWSER_REQUIRED' ||
-            err.type === 'EXTERNAL_BROWSER_REQUIRED' ||
-            err.statusCode === 403)
-        ) {
-          errorMsg =
-            'Unable to prepare download.\nThis source requires additional verification.';
-        }
-
-        setDownloadError(errorMsg);
-        setResolvingUrl(null);
-        setResolvingMirrorUrl(null);
-        setResolvingFinalUrl(null);
-        setResolvingServerUrl(null);
-      } finally {
-        unsubscribeProgress();
-      }
+        },
+      );
     },
-    [
-      isAnyResolving,
-      movie.title,
-      onStartDownload,
-    ],
+    [movie.title, movie.url, movie.imageUrl, onStartDownload],
   );
 
+  const handleMinimizeToBackground = useCallback(() => {
+    DownloadPreparationService.getInstance().minimizeToBackground();
+    setIsDownloadsVisible(false);
+  }, []);
+
+  const handleCancelResolution = useCallback(() => {
+    DownloadPreparationService.getInstance().cancelPreparation();
+  }, []);
+
   if (isLoading) {
-    return <MovieSkeleton />;
+    return <MovieSkeleton onBack={onBack} />;
   }
 
   const handleSelectItemRepresentation = (item: CatalogItem) => {
@@ -651,7 +423,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
       />
 
       {/* Screen Scrolling Core */}
-      <ScrollView
+      <Animated.ScrollView
         ref={scrollViewRef}
         style={styles.body}
         contentContainerStyle={styles.bodyContent}
@@ -661,10 +433,24 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         {/* Parallax Hero Banner */}
         <MovieHero movie={movie} scrollY={scrollY} />
 
+        {/* Info & Expandable story */}
+        <MovieInfo
+          movie={movie}
+          onPosterPress={() => {
+            if (movie.imageUrl) {
+              setGalleryState({images: [movie.imageUrl], index: 0});
+            }
+          }}
+        />
+
         {/* Inline Load Error Banner */}
         {Boolean(movie.loadError) && (
           <View style={styles.loadErrorCard}>
-            <Icon name="cloud-offline-outline" size={24} color="#f59e0b" />
+            <Icon
+              name="cloud-offline-outline"
+              size={24}
+              color={colors.statusWarning}
+            />
             <View style={styles.flexOne}>
               <Text style={styles.loadErrorTitle}>Could not load full details</Text>
               <Text style={styles.loadErrorSub}>{movie.loadError}</Text>
@@ -679,16 +465,6 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
             )}
           </View>
         )}
-
-        {/* Info & Expandable story */}
-        <MovieInfo
-          movie={movie}
-          onPosterPress={() => {
-            if (movie.screenshots && movie.screenshots.length > 0) {
-              setGalleryIndex(0);
-            }
-          }}
-        />
 
         {/* Pressable scale action buttons */}
         <MovieActionButtons
@@ -715,13 +491,20 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         {/* Screenshots Gallery */}
         <MovieGallery
           screenshots={movie.screenshots}
-          onScreenshotPress={index => setGalleryIndex(index)}
+          onScreenshotPress={index => {
+            if (movie.screenshots && movie.screenshots.length > 0) {
+              setGalleryState({images: movie.screenshots, index});
+            }
+          }}
         />
 
         {/* Bottom Sheet Download Selector Modal */}
         <MovieDownloads
-          visible={isDownloadsVisible}
-          onClose={() => setIsDownloadsVisible(false)}
+          visible={isDownloadsModalVisible}
+          onClose={() => {
+            DownloadPreparationService.getInstance().minimizeToBackground();
+            setIsDownloadsVisible(false);
+          }}
           movie={movie}
           isAnyResolving={isAnyResolving}
           resolvingUrl={resolvingUrl}
@@ -731,7 +514,22 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           handleLinkPress={handleLinkPress}
           error={downloadError}
           onRetry={() => lastSelectedLink && handleLinkPress(lastSelectedLink)}
-          onClearError={() => setDownloadError(null)}
+          onCancelResolution={handleCancelResolution}
+          onMinimizeToBackground={handleMinimizeToBackground}
+          onOpenBrowser={
+            blockedBrowserUrl
+              ? () => {
+                  const targetUrl = blockedBrowserUrl;
+                  const size = lastSelectedLink?.size || 'Unknown Size';
+                  DownloadPreparationService.getInstance().clearError();
+                  setIsDownloadsVisible(false);
+                  openInteractiveBrowser(targetUrl, size);
+                }
+              : undefined
+          }
+          onClearError={() => {
+            DownloadPreparationService.getInstance().clearError();
+          }}
           resolutionStatusText={resolutionStatusText}
           countdownSeconds={countdownSeconds}
           totalCountdownSeconds={totalCountdownSeconds}
@@ -745,16 +543,25 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
             onSelectItem={handleSelectItemRepresentation}
           />
         )}
-      </ScrollView>
+      </Animated.ScrollView>
 
       {/* Floating Header Overlay */}
       <View style={styles.floatingHeader}>
-        <Animated.View style={[styles.headerBg, {opacity: headerBgOpacity}]} />
+        <LinearGradient
+          colors={['rgba(9, 9, 11, 0.72)', 'rgba(9, 9, 11, 0)']}
+          style={styles.headerTopScrim}
+          pointerEvents="none"
+        />
         <Animated.View
+          pointerEvents="none"
+          style={[styles.headerBg, {opacity: headerBgOpacity}]}
+        />
+        <Animated.View
+          pointerEvents="none"
           style={[styles.headerBorder, {opacity: headerBorderOpacity}]}
         />
         <View style={styles.headerContent}>
-          <BackButton onPress={onBack} color={movieTheme.colors.text} />
+          <BackButton onPress={onBack} color={colors.textPrimary} />
 
           {/* Header Title (Fades in on scroll) */}
           <Animated.Text
@@ -766,13 +573,15 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           <View style={styles.headerRightActions}>
             <TouchableOpacity
               style={styles.headerButton}
+              hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
               onPress={handleShare}
               activeOpacity={0.7}
-              accessibilityLabel="Share Movie">
+              accessibilityRole="button"
+              accessibilityLabel="Share movie">
               <Icon
                 name="share-social-outline"
                 size={20}
-                color={movieTheme.colors.text}
+                color={colors.textPrimary}
               />
             </TouchableOpacity>
 
@@ -781,16 +590,20 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
                 styles.headerButton,
                 isWatchlisted && styles.headerButtonActive,
               ]}
+              hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
               onPress={onToggleWatchlist}
               activeOpacity={0.7}
-              accessibilityLabel="Add to Watchlist">
+              accessibilityRole="button"
+              accessibilityLabel={
+                isWatchlisted ? 'Remove from watchlist' : 'Add to watchlist'
+              }>
               <Icon
                 name={isWatchlisted ? 'bookmark' : 'bookmark-outline'}
                 size={20}
                 color={
                   isWatchlisted
-                    ? movieTheme.colors.primary
-                    : movieTheme.colors.text
+                    ? colors.accentPrimary
+                    : colors.textPrimary
                 }
               />
             </TouchableOpacity>
@@ -800,46 +613,50 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
 
       {/* Professional Full-Screen Image Gallery / Slider Modal */}
       <Modal
-        visible={galleryIndex !== null}
+        visible={galleryState !== null}
         transparent
         animationType="fade"
         statusBarTranslucent={true}
-        onRequestClose={() => setGalleryIndex(null)}>
+        onRequestClose={() => setGalleryState(null)}>
         <StatusBar
           barStyle="light-content"
-          backgroundColor="rgba(0, 0, 0, 0.95)"
+          backgroundColor={colors.overlay}
           translucent={true}
           animated={true}
         />
         <View style={styles.galleryModalContainer}>
           {/* Header Bar */}
           <View style={styles.galleryHeader}>
-            <View style={styles.galleryCounterBadge}>
-              <Text style={styles.galleryCounterText}>
-                {galleryIndex !== null && movie.screenshots
-                  ? `${galleryIndex + 1} / ${movie.screenshots.length}`
-                  : ''}
-              </Text>
-            </View>
+            {galleryState && galleryState.images.length > 1 ? (
+              <View style={styles.galleryCounterBadge}>
+                <Text style={styles.galleryCounterText}>
+                  {`${galleryState.index + 1} / ${galleryState.images.length}`}
+                </Text>
+              </View>
+            ) : (
+              <View />
+            )}
             <TouchableOpacity
               style={styles.galleryCloseBtn}
-              onPress={() => setGalleryIndex(null)}
+              hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
+              onPress={() => setGalleryState(null)}
               activeOpacity={0.7}
+              accessibilityRole="button"
               accessibilityLabel="Close gallery preview">
-              <Icon name="close" size={24} color="#FFFFFF" />
+              <Icon name="close" size={24} color={colors.textPrimary} />
             </TouchableOpacity>
           </View>
 
           {/* Full Screen Image Slider */}
-          {galleryIndex !== null && movie.screenshots && (
+          {galleryState !== null && (
             <FlatList
               ref={galleryFlatListRef}
-              data={movie.screenshots}
+              data={galleryState.images}
               horizontal
               pagingEnabled
               showsHorizontalScrollIndicator={false}
-              keyExtractor={(_, idx) => `screenshot-${idx}`}
-              initialScrollIndex={galleryIndex}
+              keyExtractor={(item, idx) => `gallery-${idx}-${item}`}
+              initialScrollIndex={galleryState.index}
               getItemLayout={(_, idx) => ({
                 length: SCREEN_WIDTH,
                 offset: SCREEN_WIDTH * idx,
@@ -849,7 +666,9 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
                 const newIndex = Math.round(
                   e.nativeEvent.contentOffset.x / SCREEN_WIDTH,
                 );
-                setGalleryIndex(newIndex);
+                setGalleryState(prev =>
+                  prev ? {...prev, index: newIndex} : null,
+                );
               }}
               renderItem={({item}) => (
                 <View style={styles.gallerySlide}>
@@ -917,7 +736,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
               {isBrowserLoading && (
                 <ActivityIndicator
                   size="small"
-                  color={movieTheme.colors.primary}
+                  color={colors.accentPrimary}
                   style={styles.loaderIcon}
                 />
               )}
@@ -980,17 +799,34 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
       {/* Embedded In-App Trailer Player Modal */}
       <TrailerPlayerModal
         visible={isTrailerVisible}
-        trailerKey={movie.trailerKey}
+        trailerKey={getPrimaryTrailerInfo(movie).activeTrailerKey}
+        videos={movie.videos}
         movieTitle={movie.title}
         storyline={movie.storyline}
         quality={movie.quality}
         runtime={movie.runtime}
+        posterUrl={movie.imageUrl}
+        year={movie.date}
+        certification={movie.certification}
+        rating={movie.rating}
+        moviePageUrl={movie.url}
+        primaryCtaMode={
+          movie.downloadLinks && movie.downloadLinks.length > 0
+            ? 'download'
+            : 'details'
+        }
         isWatchlisted={isWatchlisted}
         onClose={() => setIsTrailerVisible(false)}
         onWatchlistPress={onToggleWatchlist}
         onDownloadPress={() => {
-          setIsDownloadsVisible(true);
+          setIsTrailerVisible(false);
+          if (movie.downloadLinks && movie.downloadLinks.length > 0) {
+            setTimeout(() => {
+              setIsDownloadsVisible(true);
+            }, 250);
+          }
         }}
+        onOpenDetails={() => setIsTrailerVisible(false)}
         activeTab={activeTab}
         onNavigateTab={tab => {
           setIsTrailerVisible(false);
@@ -1004,19 +840,23 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: movieTheme.colors.background,
+    backgroundColor: colors.bgApp,
   },
   floatingHeader: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    height: Platform.OS === 'ios' ? 100 : (StatusBar.currentHeight || 24) + 56,
+    height: Platform.OS === 'ios' ? 104 : (StatusBar.currentHeight || 24) + 62,
     zIndex: 10,
+    elevation: 10,
+  },
+  headerTopScrim: {
+    ...StyleSheet.absoluteFillObject,
   },
   headerBg: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#09090B',
+    backgroundColor: colors.bgApp,
   },
   headerBorder: {
     position: 'absolute',
@@ -1024,21 +864,19 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: colors.borderSubtle,
   },
   headerContent: {
     flex: 1,
-    paddingTop:
-      Platform.OS === 'ios' ? 44 : (StatusBar.currentHeight || 24) + 4,
+    paddingTop: layout.getTopSafeArea(6),
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
   },
   headerTitle: {
-    color: movieTheme.colors.text,
-    fontSize: 20,
-    fontWeight: '800',
+    ...typography.tokens.pageTitle,
+    color: colors.textPrimary,
     flex: 1,
     textAlign: 'center',
     marginHorizontal: 12,
@@ -1047,15 +885,15 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: colors.bgSurface,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: colors.borderSubtle,
   },
   headerButtonActive: {
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
-    borderColor: movieTheme.colors.primary,
+    backgroundColor: colors.accentPrimaryBg,
+    borderColor: colors.accentPrimary,
   },
   headerRightActions: {
     flexDirection: 'row',
@@ -1065,11 +903,11 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   bodyContent: {
-    paddingBottom: 90,
+    paddingBottom: layout.bottomBarClearance,
   },
   galleryModalContainer: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: colors.bgApp,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1084,28 +922,26 @@ const styles = StyleSheet.create({
     zIndex: 20,
   },
   galleryCounterBadge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    backgroundColor: colors.bgSurface,
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderColor: colors.borderSubtle,
   },
   galleryCounterText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-    letterSpacing: 0.5,
+    ...typography.tokens.metaMedium,
+    color: colors.textPrimary,
   },
   galleryCloseBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.bgSurface,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderColor: colors.borderSubtle,
   },
   gallerySlide: {
     width: SCREEN_WIDTH,
@@ -1124,11 +960,11 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    backgroundColor: colors.bgSurface,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderColor: colors.borderSubtle,
     zIndex: 20,
   },
   galleryNavLeft: {
@@ -1139,32 +975,30 @@ const styles = StyleSheet.create({
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: movieTheme.colors.background,
+    backgroundColor: colors.bgApp,
   },
   browserHeader: {
     height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: movieTheme.colors.card,
+    backgroundColor: colors.bgSurface,
     paddingHorizontal: 12,
     borderBottomWidth: 1,
-    borderBottomColor: movieTheme.colors.border,
+    borderBottomColor: colors.borderSubtle,
   },
   browserHeaderBtn: {
     paddingVertical: 6,
     paddingHorizontal: 10,
-    borderRadius: movieTheme.radius.sm,
-    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderRadius: radius.sm,
+    backgroundColor: colors.bgSurfaceHover,
   },
   browserHeaderBtnDisabled: {
     opacity: 0.3,
   },
   browserHeaderBtnText: {
-    ...typography.tokens.label,
-
-    color: movieTheme.colors.text,
-    
+    ...typography.tokens.microBadge,
+    color: colors.textPrimary,
   },
   browserHeaderNav: {
     flexDirection: 'row',
@@ -1183,38 +1017,35 @@ const styles = StyleSheet.create({
   loadErrorCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    backgroundColor: colors.statusWarningBg,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.3)',
-    borderRadius: movieTheme.radius.md,
+    borderColor: colors.statusWarningBorder,
+    borderRadius: radius.md,
     marginHorizontal: 16,
     marginTop: 12,
     padding: 12,
     gap: 12,
   },
   loadErrorTitle: {
-    ...typography.tokens.bodyMedium,
-    color: '#fbbf24',
-    fontWeight: '700',
-    fontSize: 14,
+    ...typography.tokens.cardTitle,
+    color: colors.statusWarning,
   },
   loadErrorSub: {
-    ...typography.tokens.caption,
-    color: 'rgba(255, 255, 255, 0.7)',
-    fontSize: 12,
+    ...typography.tokens.meta,
+    color: colors.textMeta,
     marginTop: 2,
   },
   retryBtn: {
-    backgroundColor: '#f59e0b',
+    backgroundColor: colors.statusWarning,
+    minHeight: 36,
+    justifyContent: 'center',
     paddingVertical: 6,
     paddingHorizontal: 14,
-    borderRadius: movieTheme.radius.sm,
+    borderRadius: radius.sm,
   },
   retryBtnText: {
     ...typography.tokens.button,
-    color: '#000000',
-    fontWeight: '800',
-    fontSize: 12,
+    color: colors.bgApp,
   },
 });
 export default MovieDetailsScreen;

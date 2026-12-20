@@ -79,13 +79,20 @@ export class HubCloudStrategy implements BaseStrategy {
     candidates: any[],
   ): ScraperCommand | null {
     const priorities = [
+      {regex: /generate\s*direct\s*download/i, score: 140},
       {regex: /download|direct|proceed/i, score: 100},
       {regex: /generate/i, score: 90},
-      {regex: /server|mirror/i, score: 80},
+      {regex: /server|mirror|fsl|pixel/i, score: 80},
     ];
 
     const scoredCandidates = candidates
-      .filter(c => !/please wait|generating|wait\s*\d+/i.test(c.text))
+      .filter(
+        c =>
+          !/please wait|generating|wait\s*\d+|how to download|watch tutorial|\btutorial\b|copy link|telegram|create an account|login/i.test(
+            c.text || '',
+          ) &&
+          !/tinyurl\.com|youtube\.com|youtu\.be|t\.me\//i.test(c.href || ''),
+      )
       .map(c => {
         let score = c.score || 0;
         for (const p of priorities) {
@@ -104,7 +111,7 @@ export class HubCloudStrategy implements BaseStrategy {
         id: Math.random().toString(36).substring(7),
         type: 'CLICK',
         selector: best.label,
-        delayMs: 1000,
+        delayMs: 250,
       };
     }
     return null;

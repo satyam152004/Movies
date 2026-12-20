@@ -1,5 +1,6 @@
 import React from 'react';
 import {View, Text, StyleSheet} from 'react-native';
+import Icon from 'react-native-vector-icons/Ionicons';
 import {colors, spacing, typography} from '../../theme';
 import {AppButton} from '../buttons/AppButton';
 
@@ -16,13 +17,19 @@ export const ErrorState: React.FC<ErrorStateProps> = ({
 }) => {
   return (
     <View style={styles.container}>
-      <Text style={styles.icon}>⚠️</Text>
+      <View style={styles.iconBadge}>
+        <Icon
+          name="alert-circle-outline"
+          size={32}
+          color={colors.statusErrorText}
+        />
+      </View>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.message}>{message}</Text>
       <AppButton
-        title="Try Again"
+        title="Try again"
         onPress={onRetry}
-        variant="secondary"
+        variant="danger"
         style={styles.btn}
       />
     </View>
@@ -35,34 +42,33 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: spacing.xl,
-    backgroundColor: colors.background,
+    backgroundColor: colors.bgApp,
   },
-  icon: {
-    fontSize: 48,
-    color: colors.danger,
+  iconBadge: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: colors.statusErrorBg,
+    borderWidth: 1,
+    borderColor: colors.statusErrorBorder,
+    justifyContent: 'center',
+    alignItems: 'center',
     marginBottom: spacing.md,
   },
   title: {
-    ...typography.tokens.bodyMedium,
-
+    ...typography.tokens.cardTitle,
     color: colors.textPrimary,
-    
-    fontWeight: typography.weights.heavy,
     marginBottom: spacing.xs,
     textAlign: 'center',
   },
   message: {
-    ...typography.tokens.caption,
-
-    color: colors.textSecondary,
-    
+    ...typography.tokens.meta,
+    color: colors.statusErrorText,
     textAlign: 'center',
-    lineHeight: 18,
-    maxWidth: 260,
+    maxWidth: 280,
     marginBottom: spacing.lg,
   },
   btn: {
-    borderColor: 'rgba(239, 68, 68, 0.2)',
     minWidth: 140,
   },
 });

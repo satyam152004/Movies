@@ -14,10 +14,14 @@ import {
   StatusBar,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {movieTheme} from './theme';
-import {typography} from '../../theme';
+import {colors, radius, typography} from '../../theme';
+import {AppButton} from '../buttons/AppButton';
 import {DownloadLink, MovieDetail} from '../../data/models';
-import {formatDisplayTitle} from '../../utils/formatDisplayTitle';
+import {
+  formatDisplayTitle,
+  formatDisplayDate,
+  formatDisplaySize,
+} from '../../utils/formatDisplayTitle';
 
 const {height: SCREEN_HEIGHT} = Dimensions.get('window');
 
@@ -28,21 +32,21 @@ const QUALITY_COPY: Record<
   {title: string; subtitle: string; recommended?: boolean}
 > = {
   '480p': {
-    title: 'Data Saver (480p)',
-    subtitle: 'Good quality • Saves mobile data',
+    title: 'Data saver (480p)',
+    subtitle: 'Good quality · Saves mobile data',
   },
   '720p': {
     title: 'HD (720p)',
-    subtitle: 'Clear quality • Best balance & size',
+    subtitle: 'Clear quality · Best balance & size',
     recommended: true,
   },
   '1080p': {
     title: 'Full HD (1080p)',
-    subtitle: 'Sharp picture • Larger file size',
+    subtitle: 'Sharp picture · Larger file size',
   },
   '4K': {
     title: 'Ultra HD (4K)',
-    subtitle: 'Maximum detail • Best for large screens',
+    subtitle: 'Maximum detail · Best for large screens',
   },
   Other: {
     title: 'Standard Quality',
@@ -62,6 +66,9 @@ interface MovieDownloadsProps {
   handleLinkPress: (link: DownloadLink) => void;
   error?: string | null;
   onRetry?: () => void;
+  onOpenBrowser?: () => void;
+  onCancelResolution?: () => void;
+  onMinimizeToBackground?: () => void;
   onClearError?: () => void;
   resolutionStatusText?: string | null;
   countdownSeconds?: number | null;
@@ -288,6 +295,9 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
   handleLinkPress,
   error,
   onRetry,
+  onOpenBrowser,
+  onCancelResolution,
+  onMinimizeToBackground,
   onClearError,
   resolutionStatusText,
   countdownSeconds,
@@ -435,16 +445,82 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
   };
 
   const getProgressStep = () => {
-    if (resolvingServerUrl) {
+    if (resolutionStatusText === 'Starting download…') {
       return 2;
     }
-    if (resolvingFinalUrl || resolvingMirrorUrl) {
+    if (resolvingMirrorUrl || resolvingFinalUrl || resolvingServerUrl) {
       return 1;
     }
     return 0;
   };
 
   const currentStep = getProgressStep();
+
+  const getFallbackStatusText = (step: number) => {
+    if (step === 0) {
+      return 'Checking download source…';
+    }
+    if (resolvingServerUrl) {
+      return 'Connecting to file server…';
+    }
+    if (resolvingFinalUrl) {
+      return 'Extracting direct file link…';
+    }
+    return 'Resolving download mirror…';
+  };
+
+  const renderStepTimerBadge = (step: number) => {
+    if (
+      currentStep !== step ||
+      countdownSeconds === undefined ||
+      countdownSeconds === null ||
+      countdownSeconds <= 0
+    ) {
+      return null;
+    }
+    return (
+      <View style={styles.inlineTimerBadge}>
+        <Icon name="time-outline" size={11} color={colors.accentPrimary} />
+        <Text style={styles.inlineTimerText}>{countdownSeconds}s</Text>
+      </View>
+    );
+  };
+
+  const renderActiveStepDetails = (step: number) => {
+    if (currentStep !== step) {
+      return null;
+    }
+    const cleanStatus = resolutionStatusText
+      ? resolutionStatusText.replace(/\s*•\s*\d+s$/, '')
+      : getFallbackStatusText(step);
+    return (
+      <View style={styles.stepDetailWrap}>
+        <Text style={styles.stepSubText}>{cleanStatus}</Text>
+        {countdownSeconds !== undefined &&
+          countdownSeconds !== null &&
+          countdownSeconds > 0 && (
+            <View style={styles.microProgressTrack}>
+              <View
+                style={[
+                  styles.microProgressFill,
+                  {
+                    width: `${Math.min(
+                      100,
+                      Math.max(
+                        10,
+                        (((totalCountdownSeconds || 10) - countdownSeconds) /
+                          (totalCountdownSeconds || 10)) *
+                          100,
+                      ),
+                    )}%`,
+                  },
+                ]}
+              />
+            </View>
+          )}
+      </View>
+    );
+  };
 
   const getOptionPresentation = (link: DownloadLink) => {
     const res = normalizeResolution(link.resolution, link.label);
@@ -475,16 +551,30 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
       visible={visible}
       animationType="fade"
       statusBarTranslucent={true}
-      onRequestClose={onClose}>
+      onRequestClose={() => {
+        if (isAnyResolving) {
+          if (onMinimizeToBackground) {
+            onMinimizeToBackground();
+          } else {
+            onCancelResolution?.();
+          }
+        } else {
+          onClose();
+        }
+      }}>
       <StatusBar
         barStyle="light-content"
-        backgroundColor="rgba(0, 0, 0, 0.8)"
+        backgroundColor={colors.scrimDark}
         translucent={true}
         animated={true}
       />
       <View style={styles.overlay}>
         <TouchableWithoutFeedback
-          onPress={isAnyResolving ? undefined : onClose}>
+          onPress={
+            isAnyResolving
+              ? onMinimizeToBackground || undefined
+              : onClose
+          }>
           <View style={styles.backdrop} />
         </TouchableWithoutFeedback>
 
@@ -493,21 +583,57 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
             styles.sheetContainer,
             {transform: [{translateY: slideAnim}]},
           ]}>
-          {!isAnyResolving && <View style={styles.dragIndicator} />}
+          <View style={styles.dragIndicator} />
 
           {isAnyResolving ? (
             /* PREPARING DOWNLOAD VIEW */
             <View style={styles.preparingContainer}>
-              <Text style={styles.preparingTitle}>Preparing download...</Text>
-              <Text style={styles.movieTitleText}>
-                {formatDisplayTitle(movie.title)}
-              </Text>
-              {selectedLink && (
-                <Text style={styles.movieSubText}>
-                  {selectedLink.resolution || 'HD'} •{' '}
-                  {selectedLink.size || 'Unknown Size'}
-                </Text>
-              )}
+              <View style={styles.preparingHeaderRow}>
+                <View style={styles.headerTitleBlock}>
+                  <Text style={styles.preparingTitle}>
+                    Preparing download...
+                  </Text>
+                  <Text style={styles.movieTitleText} numberOfLines={1}>
+                    {formatDisplayTitle(movie.title)}
+                    {selectedLink
+                      ? ` · ${selectedLink.resolution || 'HD'} · ${
+                          selectedLink.size
+                            ? formatDisplaySize(selectedLink.size)
+                            : 'Unknown size'
+                        }`
+                      : ''}
+                  </Text>
+                </View>
+
+                <View style={styles.preparingHeaderActions}>
+                  {onMinimizeToBackground && (
+                    <TouchableOpacity
+                      onPress={onMinimizeToBackground}
+                      style={styles.closeBtn}
+                      hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Run in background">
+                      <Icon
+                        name="chevron-down"
+                        size={20}
+                        color={colors.textPrimary}
+                      />
+                    </TouchableOpacity>
+                  )}
+                  {onCancelResolution && (
+                    <TouchableOpacity
+                      onPress={onCancelResolution}
+                      style={styles.cancelCrossBtn}
+                      hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel download preparation">
+                      <Icon name="close" size={20} color={colors.statusErrorText} />
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
 
               <View style={styles.stepperContainer}>
                 <View style={styles.stepRow}>
@@ -516,29 +642,28 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                       <Icon
                         name="checkmark-circle"
                         size={22}
-                        color={movieTheme.colors.success}
+                        color={colors.statusSuccess}
                       />
                     ) : (
                       <ActivityIndicator
                         size="small"
-                        color={movieTheme.colors.primary}
+                        color={colors.accentPrimary}
                       />
                     )}
                   </View>
                   <View style={styles.stepTextContainer}>
-                    <Text
-                      style={[
-                        styles.stepText,
-                        currentStep === 0 && styles.activeStepText,
-                        currentStep > 0 && styles.completedStepText,
-                      ]}>
-                      Preparing source
-                    </Text>
-                    {currentStep === 0 && (
-                      <Text style={styles.stepSubText}>
-                        {resolutionStatusText || 'Checking download source...'}
+                    <View style={styles.stepHeaderRow}>
+                      <Text
+                        style={[
+                          styles.stepText,
+                          currentStep === 0 && styles.activeStepText,
+                          currentStep > 0 && styles.completedStepText,
+                        ]}>
+                        Preparing source
                       </Text>
-                    )}
+                      {renderStepTimerBadge(0)}
+                    </View>
+                    {renderActiveStepDetails(0)}
                   </View>
                 </View>
 
@@ -555,18 +680,18 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                       <Icon
                         name="checkmark-circle"
                         size={22}
-                        color={movieTheme.colors.success}
+                        color={colors.statusSuccess}
                       />
                     ) : currentStep === 1 ? (
                       <ActivityIndicator
                         size="small"
-                        color={movieTheme.colors.primary}
+                        color={colors.accentPrimary}
                       />
                     ) : (
                       <Icon
                         name="ellipse-outline"
                         size={20}
-                        color={movieTheme.colors.secondary}
+                        color={colors.textMeta}
                       />
                     )}
                   </View>
@@ -580,55 +705,9 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                         ]}>
                         Resolving source
                       </Text>
-                      {currentStep === 1 &&
-                        countdownSeconds !== undefined &&
-                        countdownSeconds !== null &&
-                        countdownSeconds > 0 && (
-                          <View style={styles.inlineTimerBadge}>
-                            <Icon
-                              name="time-outline"
-                              size={11}
-                              color="#A78BFA"
-                            />
-                            <Text style={styles.inlineTimerText}>
-                              {countdownSeconds}s
-                            </Text>
-                          </View>
-                        )}
+                      {renderStepTimerBadge(1)}
                     </View>
-
-                    {currentStep === 1 && (
-                      <View style={styles.stepDetailWrap}>
-                        <Text style={styles.stepSubText}>
-                          {resolutionStatusText
-                            ? resolutionStatusText.replace(/\s*•\s*\d+s$/, '')
-                            : 'Preparing your download link...'}
-                        </Text>
-                        {countdownSeconds !== undefined &&
-                          countdownSeconds !== null &&
-                          countdownSeconds > 0 && (
-                            <View style={styles.microProgressTrack}>
-                              <View
-                                style={[
-                                  styles.microProgressFill,
-                                  {
-                                    width: `${Math.min(
-                                      100,
-                                      Math.max(
-                                        10,
-                                        (((totalCountdownSeconds || 10) -
-                                          countdownSeconds) /
-                                          (totalCountdownSeconds || 10)) *
-                                          100,
-                                      ),
-                                    )}%`,
-                                  },
-                                ]}
-                              />
-                            </View>
-                          )}
-                      </View>
-                    )}
+                    {renderActiveStepDetails(1)}
                   </View>
                 </View>
 
@@ -644,13 +723,13 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                     {currentStep === 2 ? (
                       <ActivityIndicator
                         size="small"
-                        color={movieTheme.colors.primary}
+                        color={colors.accentPrimary}
                       />
                     ) : (
                       <Icon
                         name="ellipse-outline"
                         size={20}
-                        color={movieTheme.colors.secondary}
+                        color={colors.textMeta}
                       />
                     )}
                   </View>
@@ -664,12 +743,40 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                     </Text>
                     {currentStep === 2 && (
                       <Text style={styles.stepSubText}>
-                        Download started successfully
+                        Starting download…
                       </Text>
                     )}
                   </View>
                 </View>
               </View>
+
+              {onMinimizeToBackground ? (
+                <View style={styles.preparingFooterRow}>
+                  <TouchableOpacity
+                    style={styles.runBackgroundBtn}
+                    onPress={onMinimizeToBackground}
+                    activeOpacity={0.8}>
+                    <Icon
+                      name="arrow-down-circle-outline"
+                      size={17}
+                      color={colors.accentPrimary}
+                    />
+                    <Text style={styles.runBackgroundText}>
+                      Run in background
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                onCancelResolution && (
+                  <AppButton
+                    title="Cancel"
+                    onPress={onCancelResolution}
+                    variant="secondary"
+                    size="md"
+                    style={styles.cancelPreparingBtn}
+                  />
+                )
+              )}
             </View>
           ) : (
             /* CLEAN SINGLE-STEP QUALITY SELECTION */
@@ -679,11 +786,16 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                   <Text style={styles.title}>Download</Text>
                   <Text style={styles.movieMeta} numberOfLines={1}>
                     {formatDisplayTitle(movie.title)}
-                    {movie.date ? ` • ${movie.date}` : ''}
+                    {movie.date ? ` · ${formatDisplayDate(movie.date)}` : ''}
                   </Text>
                 </View>
-                <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                  <Icon name="close" size={22} color={movieTheme.colors.text} />
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={styles.closeBtn}
+                  hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close download sheet">
+                  <Icon name="close" size={22} color={colors.textPrimary} />
                 </TouchableOpacity>
               </View>
 
@@ -694,7 +806,11 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                   <View style={styles.errorContainer}>
                     <View style={styles.errorHeader}>
                       <View style={styles.errorTitleRow}>
-                        <Icon name="alert-circle" size={16} color="#FC8181" />
+                        <Icon
+                          name="alert-circle"
+                          size={16}
+                          color={colors.statusErrorText}
+                        />
                         <Text style={styles.errorTitle}>
                           Unable to prepare download
                         </Text>
@@ -702,19 +818,38 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                       {onClearError && (
                         <TouchableOpacity
                           onPress={onClearError}
-                          style={styles.errorCloseBtn}>
-                          <Icon name="close" size={16} color="#B4B4B8" />
+                          style={styles.errorCloseBtn}
+                          hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
+                          accessibilityRole="button"
+                          accessibilityLabel="Dismiss error">
+                          <Icon name="close" size={16} color={colors.textMeta} />
                         </TouchableOpacity>
                       )}
                     </View>
                     <Text style={styles.errorMessage}>{error}</Text>
-                    {onRetry && (
-                      <TouchableOpacity
-                        style={styles.retryBtn}
-                        onPress={onRetry}
-                        activeOpacity={0.8}>
-                        <Text style={styles.retryText}>Retry</Text>
-                      </TouchableOpacity>
+                    {(onRetry || onOpenBrowser) && (
+                      <View style={styles.errorActionsRow}>
+                        {onRetry && (
+                          <AppButton
+                            title="Retry"
+                            onPress={onRetry}
+                            variant="danger"
+                            size="sm"
+                            accessibilityLabel="Retry download preparation"
+                            style={styles.errorActionFlex}
+                          />
+                        )}
+                        {onOpenBrowser && (
+                          <AppButton
+                            title="Open in browser"
+                            onPress={onOpenBrowser}
+                            variant="secondary"
+                            size="sm"
+                            accessibilityLabel="Open link in browser"
+                            style={styles.errorActionFlex}
+                          />
+                        )}
+                      </View>
                     )}
                   </View>
                 )}
@@ -820,8 +955,8 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                               size={20}
                               color={
                                 isSelected
-                                  ? movieTheme.colors.primary
-                                  : 'rgba(255, 255, 255, 0.25)'
+                                  ? colors.accentPrimary
+                                  : colors.textMutedAccessible
                               }
                             />
                           </View>
@@ -853,7 +988,7 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                                 styles.sizeText,
                                 isSelected && styles.sizeTextSelected,
                               ]}>
-                              {link.size}
+                              {formatDisplaySize(link.size)}
                             </Text>
                           )}
                         </TouchableOpacity>
@@ -875,12 +1010,12 @@ export const MovieDownloads: React.FC<MovieDownloadsProps> = ({
                   <Icon
                     name="arrow-down-outline"
                     size={20}
-                    color="#FFFFFF"
+                    color={colors.textPrimary}
                     style={styles.downloadIcon}
                   />
                   <Text style={styles.downloadBtnText}>
                     {selectedLink?.size
-                      ? `Download • ${selectedLink.size}`
+                      ? `Download · ${formatDisplaySize(selectedLink.size)}`
                       : 'Download'}
                   </Text>
                 </TouchableOpacity>
@@ -900,14 +1035,14 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: colors.scrimDark,
   },
   sheetContainer: {
-    backgroundColor: '#101217',
+    backgroundColor: colors.bgSurface,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     borderWidth: 1,
-    borderColor: '#272C38',
+    borderColor: colors.borderSubtle,
     paddingBottom: Platform.OS === 'ios' ? 34 : 20,
     paddingHorizontal: 20,
     maxHeight:
@@ -918,7 +1053,7 @@ const styles = StyleSheet.create({
   dragIndicator: {
     width: 36,
     height: 4,
-    backgroundColor: 'rgba(255,255,255,0.15)',
+    backgroundColor: colors.borderSubtle,
     borderRadius: 2,
     alignSelf: 'center',
     marginTop: 10,
@@ -945,23 +1080,22 @@ const styles = StyleSheet.create({
     paddingRight: 12,
   },
   title: {
-    ...typography.tokens.h3,
-    fontWeight: movieTheme.typography.weights.bold,
-    color: movieTheme.colors.text,
+    ...typography.tokens.pageTitle,
+    color: colors.textPrimary,
   },
   closeBtn: {
     padding: 4,
   },
   movieMeta: {
-    ...typography.tokens.caption,
-    color: movieTheme.colors.secondary,
+    ...typography.tokens.meta,
+    color: colors.textMeta,
     marginTop: 2,
   },
   seriesTabs: {
     flexDirection: 'row',
-    backgroundColor: '#161922',
+    backgroundColor: colors.bgSurfaceHover,
     borderWidth: 1,
-    borderColor: '#272C38',
+    borderColor: colors.borderSubtle,
     borderRadius: 12,
     padding: 4,
     marginBottom: 12,
@@ -974,15 +1108,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   seriesTabBtnActive: {
-    backgroundColor: movieTheme.colors.primary,
+    backgroundColor: colors.accentPrimary,
   },
   seriesTabText: {
-    ...typography.tokens.caption,
-    fontWeight: '700',
-    color: movieTheme.colors.secondary,
+    ...typography.tokens.button,
+    color: colors.textMeta,
   },
   seriesTabTextActive: {
-    color: '#FFFFFF',
+    color: colors.textPrimary,
   },
   seriesResRow: {
     flexDirection: 'row',
@@ -993,28 +1126,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 10,
-    backgroundColor: '#161922',
+    backgroundColor: colors.bgSurfaceHover,
     borderWidth: 1,
-    borderColor: '#272C38',
+    borderColor: colors.borderSubtle,
   },
   seriesResChipActive: {
-    borderColor: movieTheme.colors.primary,
-    backgroundColor: 'rgba(139, 92, 246, 0.14)',
+    borderColor: colors.accentPrimary,
+    backgroundColor: colors.accentPrimaryBg,
   },
   seriesResText: {
-    ...typography.tokens.caption,
-    fontWeight: '700',
-    color: movieTheme.colors.secondary,
+    ...typography.tokens.button,
+    color: colors.textMeta,
   },
   seriesResTextActive: {
-    color: '#FFFFFF',
+    color: colors.textPrimary,
   },
   labelTitle: {
-    ...typography.tokens.caption,
-    fontSize: 11,
-    fontWeight: movieTheme.typography.weights.bold,
-    color: '#70798A',
-    letterSpacing: 0.6,
+    ...typography.tokens.sectionLabel,
+    color: colors.textMutedAccessible,
     marginBottom: 10,
   },
   optionsList: {
@@ -1024,16 +1153,16 @@ const styles = StyleSheet.create({
   optionCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#161922',
+    backgroundColor: colors.bgSurfaceHover,
     borderWidth: 1.5,
-    borderColor: '#272C38',
-    borderRadius: movieTheme.radius.card,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.card,
     paddingHorizontal: 14,
     paddingVertical: 14,
   },
   optionCardSelected: {
-    borderColor: movieTheme.colors.primary,
-    backgroundColor: 'rgba(139, 92, 246, 0.08)',
+    borderColor: colors.accentPrimary,
+    backgroundColor: colors.accentPrimaryBg,
   },
   radioWrapper: {
     marginRight: 12,
@@ -1050,48 +1179,48 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   optionResolution: {
-    ...typography.tokens.button,
-    fontWeight: movieTheme.typography.weights.bold,
-    color: movieTheme.colors.text,
+    ...typography.tokens.cardTitle,
+    color: colors.textPrimary,
   },
   recBadge: {
-    backgroundColor: 'rgba(139, 92, 246, 0.18)',
+    backgroundColor: colors.accentPrimaryBg,
+    borderWidth: 1,
+    borderColor: colors.accentPrimaryBorder,
     borderRadius: 6,
     paddingVertical: 2,
     paddingHorizontal: 6,
   },
   recBadgeText: {
-    color: '#C4B5FD',
-    fontSize: 10,
-    fontWeight: '700',
+    ...typography.tokens.microBadge,
+    color: colors.accentPrimary,
   },
   optionSubText: {
-    ...typography.tokens.caption,
-    fontSize: 12,
-    color: movieTheme.colors.secondary,
+    ...typography.tokens.meta,
+    color: colors.textMeta,
   },
   sizeText: {
     ...typography.tokens.button,
-    fontWeight: '700',
-    color: movieTheme.colors.secondary,
+    ...typography.tabularNums,
+    color: colors.textMeta,
   },
   sizeTextSelected: {
-    color: '#C4B5FD',
+    color: colors.accentPrimary,
   },
   noLinksText: {
-    color: movieTheme.colors.secondary,
+    ...typography.tokens.meta,
+    color: colors.textMeta,
     textAlign: 'center',
     marginVertical: 24,
   },
   footerBlock: {
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.06)',
+    borderTopColor: colors.borderSubtle,
   },
   downloadBtn: {
     height: 48,
-    backgroundColor: movieTheme.colors.primary,
-    borderRadius: movieTheme.radius.cardControl,
+    backgroundColor: colors.accentPrimarySolid,
+    borderRadius: radius.cardControl,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1104,37 +1233,50 @@ const styles = StyleSheet.create({
   },
   downloadBtnText: {
     ...typography.tokens.button,
-    color: '#FFFFFF',
-    fontWeight: movieTheme.typography.weights.bold,
+    ...typography.tabularNums,
+    color: colors.textPrimary,
   },
   /* PREPARING STATE STYLES */
   preparingContainer: {
+    paddingTop: 6,
+    paddingBottom: 16,
+  },
+  preparingHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 30,
+    marginBottom: 20,
+    gap: 12,
+  },
+  preparingHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  cancelCrossBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.statusErrorBg,
+    borderWidth: 1,
+    borderColor: colors.statusErrorBorder,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   preparingTitle: {
-    ...typography.tokens.h3,
-    fontWeight: movieTheme.typography.weights.bold,
-    color: movieTheme.colors.text,
-    marginBottom: 8,
+    ...typography.tokens.pageTitle,
+    color: colors.textPrimary,
   },
   movieTitleText: {
-    ...typography.tokens.body,
-    fontWeight: movieTheme.typography.weights.medium,
-    color: movieTheme.colors.primary,
-    textAlign: 'center',
-    marginBottom: 4,
-  },
-  movieSubText: {
-    ...typography.tokens.caption,
-    color: movieTheme.colors.secondary,
-    marginBottom: 26,
+    ...typography.tokens.metaMedium,
+    color: colors.accentPrimary,
+    marginTop: 3,
   },
   stepperContainer: {
     width: '100%',
-    paddingHorizontal: 20,
+    paddingHorizontal: 8,
     gap: 4,
-    marginBottom: 26,
+    marginBottom: 22,
   },
   stepRow: {
     flexDirection: 'row',
@@ -1148,15 +1290,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   stepText: {
-    ...typography.tokens.secondary,
-    color: movieTheme.colors.secondary,
+    ...typography.tokens.meta,
+    color: colors.textMeta,
   },
   activeStepText: {
-    color: movieTheme.colors.text,
-    fontWeight: movieTheme.typography.weights.bold,
+    ...typography.getInterFontStyle('700'),
+    color: colors.textPrimary,
   },
   completedStepText: {
-    color: movieTheme.colors.success,
+    color: colors.statusSuccess,
   },
   stepTextContainer: {
     flex: 1,
@@ -1175,20 +1317,18 @@ const styles = StyleSheet.create({
     gap: 3,
     paddingHorizontal: 7,
     paddingVertical: 2,
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    backgroundColor: colors.accentPrimaryBg,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+    borderColor: colors.accentPrimaryBorder,
   },
   inlineTimerText: {
-    ...typography.tokens.caption,
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#A78BFA',
+    ...typography.tokens.microBadge,
+    color: colors.accentPrimary,
   },
   microProgressTrack: {
     height: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: colors.bgSurfaceHover,
     borderRadius: 2,
     overflow: 'hidden',
     marginTop: 6,
@@ -1196,30 +1336,29 @@ const styles = StyleSheet.create({
   },
   microProgressFill: {
     height: '100%',
-    backgroundColor: '#8A5CF5',
+    backgroundColor: colors.accentPrimary,
     borderRadius: 2,
   },
   stepSubText: {
-    ...typography.tokens.caption,
-    fontSize: 11,
-    color: '#8A94A6',
+    ...typography.tokens.storageStrip,
+    color: colors.textMutedAccessible,
     marginTop: 2,
   },
   stepLine: {
     width: 2,
     height: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: colors.borderSubtle,
     marginLeft: 11,
   },
   stepLineActive: {
-    backgroundColor: movieTheme.colors.success,
+    backgroundColor: colors.statusSuccess,
   },
   /* ERROR STYLES */
   errorContainer: {
-    backgroundColor: '#1A0E10',
-    borderWidth: 1.5,
-    borderColor: '#4A1D24',
-    borderRadius: movieTheme.radius.card,
+    backgroundColor: colors.statusErrorBg,
+    borderWidth: 1,
+    borderColor: colors.statusErrorBorder,
+    borderRadius: radius.card,
     padding: 12,
     marginBottom: 14,
     gap: 8,
@@ -1236,28 +1375,45 @@ const styles = StyleSheet.create({
   },
   errorTitle: {
     ...typography.tokens.button,
-    color: '#FC8181',
-    fontWeight: '700',
+    color: colors.statusErrorText,
   },
   errorCloseBtn: {
     padding: 2,
   },
   errorMessage: {
-    ...typography.tokens.caption,
-    color: '#E5E7EB',
-    lineHeight: 16,
+    ...typography.tokens.meta,
+    color: colors.statusErrorText,
   },
-  retryBtn: {
-    backgroundColor: '#E53E3E',
-    borderRadius: movieTheme.radius.compactControl,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
+  errorActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
     marginTop: 2,
   },
-  retryText: {
-    ...typography.tokens.caption,
-    color: '#FFFFFF',
-    fontWeight: '700',
+  errorActionFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  preparingFooterRow: {
+    alignItems: 'center',
+  },
+  runBackgroundBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    width: '100%',
+    height: 48,
+    borderRadius: radius.cardControl,
+    borderWidth: 1,
+    borderColor: colors.accentPrimaryBorder,
+    backgroundColor: colors.accentPrimaryBg,
+  },
+  runBackgroundText: {
+    ...typography.tokens.button,
+    color: colors.accentPrimary,
+  },
+  cancelPreparingBtn: {
+    alignSelf: 'center',
+    minWidth: 140,
   },
 });

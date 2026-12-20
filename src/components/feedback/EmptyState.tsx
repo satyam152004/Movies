@@ -1,6 +1,6 @@
 import React from 'react';
-import {View, Text, StyleSheet} from 'react-native';
-import {colors, radius, spacing, typography} from '../../theme';
+import {View, Text, StyleSheet, ViewStyle} from 'react-native';
+import {colors, spacing, typography} from '../../theme';
 import {AppButton} from '../buttons/AppButton';
 
 interface EmptyStateProps {
@@ -9,6 +9,9 @@ interface EmptyStateProps {
   description: string;
   onAction?: () => void;
   actionTitle?: string;
+  actionVariant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  actionSize?: 'lg' | 'md' | 'sm';
+  style?: ViewStyle;
 }
 
 export const EmptyState: React.FC<EmptyStateProps> = ({
@@ -17,13 +20,16 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   description,
   onAction,
   actionTitle = 'Retry',
+  actionVariant = 'secondary',
+  actionSize = 'md',
+  style,
 }) => {
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, style]}>
       {icon && (
-        <View style={styles.iconWrapper}>
+        <View style={styles.iconCircle}>
           {typeof icon === 'string' ? (
-            <Text style={{fontSize: 54}}>{icon}</Text>
+            <Text style={styles.emojiIcon}>{icon}</Text>
           ) : (
             icon
           )}
@@ -35,7 +41,8 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
         <AppButton
           title={actionTitle}
           onPress={onAction}
-          variant="primary"
+          variant={actionVariant}
+          size={actionSize}
           style={styles.btn}
         />
       )}
@@ -49,33 +56,36 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: spacing.xl,
-    backgroundColor: colors.background,
+    backgroundColor: colors.bgApp,
   },
-  iconWrapper: {
+  iconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.accentPrimaryBg,
+    borderWidth: 1,
+    borderColor: colors.accentPrimaryBorder,
+    justifyContent: 'center',
+    alignItems: 'center',
     marginBottom: spacing.md,
-    opacity: 0.8,
+  },
+  emojiIcon: {
+    fontSize: 28,
   },
   title: {
-    ...typography.tokens.bodyMedium,
-
+    ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    
-    fontWeight: typography.weights.heavy,
     marginBottom: spacing.xs,
     textAlign: 'center',
   },
   description: {
-    ...typography.tokens.caption,
-
-    color: colors.textSecondary,
-    
+    ...typography.tokens.meta,
+    color: colors.textMeta,
     textAlign: 'center',
-    lineHeight: 18,
     maxWidth: 280,
     marginBottom: spacing.lg,
   },
   btn: {
-    minWidth: 150,
-    borderRadius: radius.round,
+    minWidth: 160,
   },
 });

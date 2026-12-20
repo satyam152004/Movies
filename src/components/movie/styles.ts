@@ -1,25 +1,23 @@
 import {StyleSheet} from 'react-native';
-import {movieTheme} from './theme';
+import {colors, radius, shadows, spacing, typography} from '../../theme';
 
 export const movieStyles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: movieTheme.colors.background,
+    backgroundColor: colors.bgApp,
   },
   glassCard: {
-    backgroundColor: movieTheme.colors.card,
-    borderRadius: movieTheme.radius.md,
+    backgroundColor: colors.bgSurface,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: movieTheme.colors.border,
-    padding: 16,
-    ...movieTheme.shadows.soft,
+    borderColor: colors.borderSubtle,
+    padding: spacing.md,
+    ...shadows.md,
   },
   sectionTitle: {
-    fontSize: movieTheme.typography.sizes.sectionTitle,
-    fontWeight: movieTheme.typography.weights.bold,
-    color: movieTheme.colors.text,
-    marginBottom: 16,
-    letterSpacing: 0.3,
+    ...typography.tokens.sectionLabel,
+    color: colors.textMuted,
+    marginBottom: spacing.md,
   },
   row: {
     flexDirection: 'row',

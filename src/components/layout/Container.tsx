@@ -27,13 +27,13 @@ export const Container: React.FC<ContainerProps> = ({
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.bgApp,
   },
   inner: {
     flex: 1,
   },
   base: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.bgApp,
   },
 });

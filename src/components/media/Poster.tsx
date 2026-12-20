@@ -2,26 +2,20 @@ import React from 'react';
 import {
   View,
   Image,
-  Text,
   StyleSheet,
   ImageStyle,
   ViewStyle,
 } from 'react-native';
+import Icon from 'react-native-vector-icons/Ionicons';
 import {colors, radius} from '../../theme';
 
 interface PosterProps {
   url?: string;
   style?: ViewStyle;
   imageStyle?: ImageStyle;
-  fallbackIcon?: string;
 }
 
-export const Poster: React.FC<PosterProps> = ({
-  url,
-  style,
-  imageStyle,
-  fallbackIcon = '🎬',
-}) => {
+export const Poster: React.FC<PosterProps> = ({url, style, imageStyle}) => {
   return (
     <View style={[styles.container, style]}>
       {url ? (
@@ -32,7 +26,11 @@ export const Poster: React.FC<PosterProps> = ({
         />
       ) : (
         <View style={styles.fallback}>
-          <Text style={styles.icon}>{fallbackIcon}</Text>
+          <Icon
+            name="film-outline"
+            size={24}
+            color={colors.textMutedAccessible}
+          />
         </View>
       )}
     </View>
@@ -41,8 +39,10 @@ export const Poster: React.FC<PosterProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: colors.elevated,
+    backgroundColor: colors.bgSurfaceHover,
     borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
     overflow: 'hidden',
   },
   image: {
@@ -53,8 +53,5 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  icon: {
-    fontSize: 24,
   },
 });

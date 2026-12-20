@@ -299,7 +299,7 @@ export function getInjectedBeforeContentLoadedScript(): string {
             url: window.location.href,
             timestamp: Date.now()
           }));
-        }, 500); // 500ms debounce
+        }, 250); // 250ms debounce
       });
 
       if (document.documentElement) {
@@ -453,10 +453,14 @@ export function getAgentCommandAPI(): string {
                       let cleanLink = true;
                       const href = tagName === 'a' ? (node.getAttribute('href') || '') : '';
                       if (tagName === 'a') {
-                        if (/ad-|popads|propeller|clicktrack|promo/i.test(href)) {
+                        if (/ad-|popads|propeller|clicktrack|promo|tinyurl\\.com|youtube\\.com|youtu\\.be|t\\.me\\//i.test(href)) {
                           cleanLink = false;
-                          candidateLogs.push({ tagName, text, accepted: false, reason: 'Link matches ad patterns: ' + href });
+                          candidateLogs.push({ tagName, text, accepted: false, reason: 'Link matches ad/tutorial/social pattern: ' + href });
                         }
+                      }
+                      if (cleanLink && /how to download|watch tutorial|\\btutorial\\b|copy link/i.test(text)) {
+                        cleanLink = false;
+                        candidateLogs.push({ tagName, text, accepted: false, reason: 'Skipped tutorial/copy helper element' });
                       }
 
                       if (cleanLink) {
@@ -720,7 +724,7 @@ export function getAgentCommandAPI(): string {
                 compactSnapshot: snapshot,
                 bodyText: bodyText,
                 title: document.title,
-                html: document.documentElement.outerHTML
+                html: document.documentElement ? document.documentElement.outerHTML : ''
               }));
               return true;
             }

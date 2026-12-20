@@ -4,7 +4,6 @@ import {
   StyleSheet,
   View,
   Animated,
-  ActivityIndicator,
   Text,
   TouchableOpacity,
   Platform,
@@ -13,19 +12,30 @@ import {
   RefreshControl,
   Image,
 } from 'react-native';
-import {CatalogItem} from '../data/models';
-import {colors, radius, spacing, typography} from '../theme';
-import {HeroBanner} from '../components/media/HeroBanner';
+import {CatalogItem, TrailerVideo} from '../data/models';
+import LinearGradient from 'react-native-linear-gradient';
+import {colors, radius, spacing, typography, layout} from '../theme';
+import {HeroBanner, HERO_HEIGHT} from '../components/media/HeroBanner';
+import {
+  SkeletonProvider,
+  SkeletonBone,
+  FilterPillsSkeleton,
+  RowCarouselSkeleton,
+  SectionHeaderSkeleton,
+  GridSkeleton,
+  ListFooterSkeleton,
+} from '../components/feedback/Skeletons';
 import {TrailerPlayerModal} from '../components/media/TrailerPlayerModal';
 import {SectionHeader} from '../components/layout/SectionHeader';
 import {MovieCard} from '../components/cards/MovieCard';
 import {EmptyState} from '../components/feedback/EmptyState';
+import {FilterPill} from '../components/feedback/FilterPill';
 import Icon from 'react-native-vector-icons/Ionicons';
 import {formatDisplayTitle} from '../utils/formatDisplayTitle';
 import {useProfile} from '../hooks/useProfile';
 import {MovieGroup, MovieSection, SectionConfig, WatchProgress} from '../models/movie.types';
 import {groupCatalogItems} from '../utils/movieGrouping';
-import {TmdbService} from '../services/tmdb.service';
+import {TmdbService, getPrimaryTrailerInfo} from '../services/tmdb.service';
 import {MovieMetadataResolver} from '../services/movieMetadataResolver';
 
 const BUILTIN_AVATARS = [
@@ -46,7 +56,7 @@ const CATEGORIES: CategoryFilter[] = [
   {label: 'All', path: null},
   {label: 'Bollywood', path: 'category/bollywood-movies/'},
   {label: 'Hollywood', path: 'category/hollywood-movies/'},
-  {label: 'Hindi Dubbed', path: 'category/hindi-dubbed/'},
+  {label: 'Hindi dubbed', path: 'category/hindi-dubbed/'},
   {label: 'South Hindi', path: 'category/south-hindi-movies/'},
   {label: 'Web Series', path: 'category/web-series/'},
   {label: '18+', path: 'category/adult/'},
@@ -182,27 +192,41 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [isTrailerModalVisible, setIsTrailerModalVisible] = useState(false);
   const [trailerMovieData, setTrailerMovieData] = useState<{
     trailerKey: string;
+    videos?: TrailerVideo[];
     title: string;
     storyline?: string;
     resolution?: string;
     runtime?: number | string;
+    posterUrl?: string;
+    year?: string;
+    rating?: number;
   } | null>(null);
   const [isTrailerLoading, setIsTrailerLoading] = useState(false);
+  const heroTrailerReqRef = useRef(0);
 
   const handleHeroTrailerPress = async () => {
     if (!featuredMovie) return;
+    const reqId = ++heroTrailerReqRef.current;
 
-    let key = featuredGroup?.trailerKey || (featuredMovie as any).trailerKey;
+    const initialInfo = getPrimaryTrailerInfo(
+      featuredGroup || (featuredMovie as any),
+    );
+    let key = initialInfo.activeTrailerKey;
+    let videos = featuredGroup?.videos || (featuredMovie as any).videos;
     let storyline = (featuredMovie as any).storyline;
     let runtime = (featuredMovie as any).runtime;
 
     if (key) {
       setTrailerMovieData({
         trailerKey: key,
+        videos,
         title: featuredGroup?.title || featuredMovie.title,
         storyline,
         resolution: featuredMovie.resolution,
         runtime,
+        posterUrl: featuredGroup?.imageUrl || featuredMovie.imageUrl,
+        year: featuredGroup?.year || featuredMovie.year,
+        rating: featuredGroup?.rating ?? featuredMovie.rating,
       });
       setIsTrailerModalVisible(true);
       return;
@@ -212,23 +236,36 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     try {
       const tmdb = TmdbService.getInstance();
       const enriched = await tmdb.enrichMovie(featuredMovie as any);
-      if (enriched.trailerKey) {
+      if (reqId !== heroTrailerReqRef.current) {
+        return;
+      }
+      const {activeTrailerKey: enrichedKey} = getPrimaryTrailerInfo(enriched);
+      if (enrichedKey) {
         setTrailerMovieData({
-          trailerKey: enriched.trailerKey,
+          trailerKey: enrichedKey,
+          videos: enriched.videos,
           title: enriched.title,
           storyline: enriched.storyline,
           resolution: enriched.quality || featuredMovie.resolution,
           runtime: enriched.runtime,
+          posterUrl: enriched.imageUrl || featuredMovie.imageUrl,
+          year: featuredGroup?.year || featuredMovie.year,
+          rating: enriched.rating ?? featuredMovie.rating,
         });
         setIsTrailerModalVisible(true);
       } else {
         onSelectItem(featuredMovie);
       }
     } catch (err) {
+      if (reqId !== heroTrailerReqRef.current) {
+        return;
+      }
       console.warn('Failed to load hero movie trailer', err);
       onSelectItem(featuredMovie);
     } finally {
-      setIsTrailerLoading(false);
+      if (reqId === heroTrailerReqRef.current) {
+        setIsTrailerLoading(false);
+      }
     }
   };
 
@@ -289,23 +326,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   }, [enrichedCatalogGroups, items]);
 
   const enrichedItems = useMemo(() => {
-    if (enrichedCatalogGroups.length > 0) {
-      return items.map(item => {
-        const group = enrichedCatalogGroups.find(g =>
-          g.releases.some(r => r.url === item.url) || g.representativeItem.url === item.url
-        );
-        if (group) {
-          return {
-            ...item,
-            imageUrl: group.imageUrl || item.imageUrl,
-            rating: group.rating !== undefined ? group.rating : item.rating,
-            year: group.year || item.year,
-          };
-        }
-        return item;
-      });
-    }
-    return items;
+    const baseItems =
+      enrichedCatalogGroups.length > 0
+        ? items.map(item => {
+            const group = enrichedCatalogGroups.find(
+              g =>
+                g.releases.some(r => r.url === item.url) ||
+                g.representativeItem.url === item.url,
+            );
+            if (group) {
+              return {
+                ...item,
+                imageUrl: group.imageUrl || item.imageUrl,
+                rating: group.rating !== undefined ? group.rating : item.rating,
+                year: group.year || item.year,
+              };
+            }
+            return item;
+          })
+        : items;
+
+    return groupCatalogItems(baseItems).map(g => g.representativeItem);
   }, [enrichedCatalogGroups, items]);
 
   const continueWatchingMovies = useMemo(() => {
@@ -413,68 +454,118 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   ]);
 
   // Show skeleton during initial catalog page load OR while discovery search is resolving
-  const isSkeletonActive = (isLoading && items.length === 0) || isDiscoveryLoading;
-  if (isSkeletonActive) {
+  const isSkeletonActive =
+    (isLoading && items.length === 0) ||
+    (!selectedCategory && isDiscoveryLoading);
+  if (isSkeletonActive && !selectedCategory) {
     return (
-      <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-        {/* Banner Skeleton */}
-        <View style={styles.skeletonBanner} />
-
-        <View style={styles.content}>
-          {/* Horizontal Section 1 Skeleton */}
-          <View style={styles.section}>
-            <View style={styles.skeletonTitle} />
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.horizontalScroll}>
-              {[1, 2, 3, 4].map(idx => (
-                <View key={idx} style={styles.skeletonCardHorizontal} />
-              ))}
-            </ScrollView>
-          </View>
-
-          {/* Horizontal Section 2 Skeleton */}
-          <View style={styles.section}>
-            <View style={styles.skeletonTitle} />
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.horizontalScroll}>
-              {[1, 2, 3, 4].map(idx => (
-                <View key={idx} style={styles.skeletonCardHorizontal} />
-              ))}
-            </ScrollView>
-          </View>
-
-          {/* Vertical Grid Section Skeleton */}
-          <View style={styles.sectionHeaderSpacing}>
-            <View style={styles.skeletonTitle} />
-          </View>
-          <View style={styles.skeletonGrid}>
-            {[1, 2, 3, 4, 5, 6].map(idx => (
-              <View key={idx} style={styles.gridCardWrapper}>
-                <View style={styles.skeletonCardGrid} />
+      <View style={styles.container}>
+        <ScrollView
+          style={styles.container}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.skeletonScrollContent}>
+          <SkeletonProvider accessibilityLabel="Loading home catalog">
+            {/* 1:1 HeroBanner Skeleton */}
+            <View style={styles.heroSkeletonBox}>
+              <SkeletonBone width="100%" height="100%" borderRadius={0} />
+              <View style={styles.heroSkeletonOverlay}>
+                <SkeletonBone width={78} height={20} borderRadius={radius.xs + 2} />
+                <SkeletonBone width="78%" height={26} borderRadius={6} />
+                <SkeletonBone width="52%" height={26} borderRadius={6} />
+                <View style={styles.heroSkeletonMetaRow}>
+                  <SkeletonBone width={42} height={18} borderRadius={radius.xs} />
+                  <SkeletonBone width={46} height={18} borderRadius={radius.xs} />
+                  <SkeletonBone width={36} height={18} borderRadius={radius.xs} />
+                </View>
+                <View style={styles.heroSkeletonActions}>
+                  <SkeletonBone
+                    height={44}
+                    borderRadius={radius.cardControl}
+                    style={styles.heroSkeletonBtn}
+                  />
+                  <SkeletonBone
+                    height={44}
+                    borderRadius={radius.cardControl}
+                    style={styles.heroSkeletonBtn}
+                  />
+                  <SkeletonBone
+                    width={44}
+                    height={44}
+                    borderRadius={radius.cardControl}
+                  />
+                </View>
               </View>
-            ))}
+            </View>
+
+            <FilterPillsSkeleton />
+
+            <View style={styles.skeletonContent}>
+              <RowCarouselSkeleton count={4} />
+              <RowCarouselSkeleton showRank count={4} />
+              <RowCarouselSkeleton variant="landscape" count={3} />
+              <View style={styles.sectionHeaderSpacing}>
+                <SectionHeaderSkeleton showSeeAll={false} />
+              </View>
+              <GridSkeleton count={6} />
+            </View>
+          </SkeletonProvider>
+        </ScrollView>
+
+        {/* Keep top floating header interactive */}
+        <View style={styles.floatingHeader}>
+          <LinearGradient
+            colors={['rgba(9, 9, 11, 0.72)', 'rgba(9, 9, 11, 0)']}
+            style={styles.headerTopScrim}
+            pointerEvents="none"
+          />
+          <View style={styles.headerContent}>
+            <Text style={styles.logoText}>
+              Cine<Text style={styles.logoTextPurple}>App</Text>
+            </Text>
+            <View style={styles.floatingHeaderRight}>
+              <TouchableOpacity
+                onPress={onSearchPress}
+                style={styles.iconButton}
+                hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Search movies">
+                <Icon name="search-outline" size={22} color={colors.textPrimary} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={onProfilePress}
+                style={styles.avatarButton}
+                hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Open profile">
+                {profile?.avatarId ? (
+                  <Text style={styles.avatarEmoji}>
+                    {BUILTIN_AVATARS.find(a => a.id === profile.avatarId)?.emoji || '🍿'}
+                  </Text>
+                ) : (
+                  <Text style={styles.avatarText}>{getInitials()}</Text>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
-      </ScrollView>
+      </View>
     );
   }
 
-  if (items.length === 0) {
+  if (items.length === 0 && !isLoading && !selectedCategory) {
     if (isOffline || error) {
       return (
         <EmptyState
           icon={
             <Icon
               name="cloud-offline-outline"
-              size={54}
-              color={colors.primary}
+              size={28}
+              color={colors.accentPrimary}
             />
           }
-          title={isOffline ? 'Connection Offline' : "Couldn't load movies"}
+          title={isOffline ? 'Connection offline' : "Couldn't load movies"}
           description={
             isOffline
               ? 'Check your connection and try again'
@@ -488,21 +579,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
     return (
       <EmptyState
-        icon={<Icon name="film-outline" size={54} color={colors.primary} />}
-        title="Movie Library Ready"
+        icon={<Icon name="film-outline" size={28} color={colors.accentPrimary} />}
+        title="Movie library ready"
         description="Go to Profile -> Settings and toggle Developer Mode to start the scraper and sync movie catalogs."
         onAction={onExplorePress}
-        actionTitle="Go to Browse"
+        actionTitle="Go to browse"
       />
     );
   }
 
   const headerHeight =
-    Platform.OS === 'ios' ? 100 : (StatusBar.currentHeight || 24) + 56;
+    Platform.OS === 'ios' ? 104 : (StatusBar.currentHeight || 24) + 62;
   const bannerHeight = Math.min(
     Math.max(Dimensions.get('window').height * 0.58, 450),
     550,
   );
+
+  const handleSelectCategory = (path: string | null) => {
+    if (path === selectedCategory) {
+      flatListRef.current?.scrollToOffset({offset: 0, animated: true});
+      return;
+    }
+    flatListRef.current?.scrollToOffset({offset: 0, animated: false});
+    onSelectCategory(path);
+  };
 
   const renderHeader = () => (
     <View style={styles.headerContainer}>
@@ -532,13 +632,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
 
 
-      <View style={styles.content}>
+      <View
+        style={[
+          styles.content,
+          selectedCategory ? styles.contentFiltered : styles.contentUnfiltered,
+        ]}>
         {!selectedCategory &&
           sections.map(section => (
             <View key={section.id} style={styles.section}>
               <SectionHeader
                 title={section.title}
-                seeAllText="View All"
+                seeAllText="View all"
                 onPressSeeAll={() => {
                   const rawList = section.movies.map(m => m.representativeItem);
                   onViewAllPress?.(section.title, rawList, section.id);
@@ -637,9 +741,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <SectionHeader
             title={
               selectedCategory
-                ? CATEGORIES.find(c => c.path === selectedCategory)?.label +
-                  ' Catalog'
-                : 'Browse All'
+                ? (CATEGORIES.find(c => c.path === selectedCategory)?.label ||
+                    'Category') + ' catalog'
+                : 'Browse all'
             }
           />
         </View>
@@ -652,10 +756,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       return <View style={styles.footerSpacing} />;
     }
     return (
-      <View style={styles.footerLoader}>
-        <ActivityIndicator size="small" color={colors.primary} />
-        <Text style={styles.loadingText}>Loading more movies...</Text>
-      </View>
+      <SkeletonProvider accessibilityLabel="Loading more movies">
+        <ListFooterSkeleton />
+      </SkeletonProvider>
     );
   };
 
@@ -707,10 +810,46 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         columnWrapperStyle={styles.gridRowWrapper}
         contentContainerStyle={[
           styles.gridListContent,
-          selectedCategory ? {paddingTop: headerHeight + 60 + 12} : null,
+          selectedCategory ? {paddingTop: headerHeight + 60 + 4} : null,
         ]}
         ListHeaderComponent={renderHeader}
-        ListFooterComponent={renderFooter}
+        ListFooterComponent={
+          isLoading && selectedCategory && items.length === 0 ? (
+            <SkeletonProvider accessibilityLabel="Loading category movies">
+              <GridSkeleton count={6} />
+            </SkeletonProvider>
+          ) : selectedCategory && items.length === 0 && !isLoading ? (
+            <EmptyState
+              icon={
+                <Icon
+                  name={isOffline || error ? 'cloud-offline-outline' : 'film-outline'}
+                  size={28}
+                  color={colors.accentPrimary}
+                />
+              }
+              title={
+                isOffline
+                  ? 'Connection offline'
+                  : error
+                  ? "Couldn't load category"
+                  : 'No movies found'
+              }
+              description={
+                isOffline
+                  ? 'Check your connection and try again.'
+                  : error || 'No titles available in this category right now.'
+              }
+              actionTitle={isOffline || error ? 'Retry' : 'Show all movies'}
+              onAction={
+                isOffline || error
+                  ? onRefresh
+                  : () => handleSelectCategory(null)
+              }
+            />
+          ) : (
+            renderFooter
+          )
+        }
         onEndReached={onLoadMore}
         onEndReachedThreshold={3.0}
         showsVerticalScrollIndicator={false}
@@ -741,34 +880,34 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         ]}>
         <ScrollView
           horizontal
+          nestedScrollEnabled={true}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterScroll}
           keyboardShouldPersistTaps="handled">
           {CATEGORIES.map(cat => (
-            <TouchableOpacity
+            <FilterPill
               key={cat.label}
-              style={[
-                styles.chip,
-                selectedCategory === cat.path && styles.chipActive,
-              ]}
-              onPress={() => onSelectCategory(cat.path)}
-              activeOpacity={0.7}>
-              <Text
-                style={[
-                  styles.chipText,
-                  selectedCategory === cat.path && styles.chipTextActive,
-                ]}>
-                {cat.label}
-              </Text>
-            </TouchableOpacity>
+              label={cat.label}
+              active={selectedCategory === cat.path}
+              onPress={() => handleSelectCategory(cat.path)}
+            />
           ))}
         </ScrollView>
       </Animated.View>
 
       {/* Floating Header */}
       <View style={styles.floatingHeader}>
-        <Animated.View style={[styles.headerBg, {opacity: headerBgOpacity}]} />
+        <LinearGradient
+          colors={['rgba(9, 9, 11, 0.72)', 'rgba(9, 9, 11, 0)']}
+          style={styles.headerTopScrim}
+          pointerEvents="none"
+        />
         <Animated.View
+          pointerEvents="none"
+          style={[styles.headerBg, {opacity: headerBgOpacity}]}
+        />
+        <Animated.View
+          pointerEvents="none"
           style={[styles.headerBorder, {opacity: headerBorderOpacity}]}
         />
         <View style={styles.headerContent}>
@@ -779,22 +918,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <TouchableOpacity
               onPress={onSearchPress}
               style={styles.iconButton}
-              activeOpacity={0.7}>
-              <Icon name="search-outline" size={22} color={colors.white} />
+              hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Search movies">
+              <Icon name="search-outline" size={22} color={colors.textPrimary} />
             </TouchableOpacity>
             <TouchableOpacity
               onPress={onProfilePress}
               style={styles.avatarButton}
-              activeOpacity={0.7}>
-              <View style={styles.avatarCircle}>
-                {profile?.avatarId ? (
-                  <Text style={styles.avatarEmoji}>
-                    {BUILTIN_AVATARS.find(a => a.id === profile.avatarId)?.emoji || '🍿'}
-                  </Text>
-                ) : (
-                  <Text style={styles.avatarText}>{getInitials()}</Text>
-                )}
-              </View>
+              hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Open profile">
+              {profile?.avatarId ? (
+                <Text style={styles.avatarEmoji}>
+                  {BUILTIN_AVATARS.find(a => a.id === profile.avatarId)?.emoji || '🍿'}
+                </Text>
+              ) : (
+                <Text style={styles.avatarText}>{getInitials()}</Text>
+              )}
             </TouchableOpacity>
           </View>
         </View>
@@ -805,10 +948,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <TrailerPlayerModal
           visible={isTrailerModalVisible}
           trailerKey={trailerMovieData.trailerKey}
+          videos={trailerMovieData.videos}
           movieTitle={trailerMovieData.title}
           storyline={trailerMovieData.storyline}
           quality={trailerMovieData.resolution || 'HD'}
           runtime={trailerMovieData.runtime}
+          posterUrl={trailerMovieData.posterUrl}
+          year={trailerMovieData.year}
+          rating={trailerMovieData.rating}
+          primaryCtaMode="details"
           isWatchlisted={isFeaturedWatchlisted}
           activeTab="home"
           onClose={() => setIsTrailerModalVisible(false)}
@@ -818,6 +966,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               : undefined
           }
           onDownloadPress={() => {
+            setIsTrailerModalVisible(false);
+            if (featuredMovie) {
+              onSelectItem(featuredMovie);
+            }
+          }}
+          onOpenDetails={() => {
             setIsTrailerModalVisible(false);
             if (featuredMovie) {
               onSelectItem(featuredMovie);
@@ -846,12 +1000,16 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: Platform.OS === 'ios' ? 100 : (StatusBar.currentHeight || 24) + 56,
+    height: Platform.OS === 'ios' ? 104 : (StatusBar.currentHeight || 24) + 62,
     zIndex: 10,
+    elevation: 10,
+  },
+  headerTopScrim: {
+    ...StyleSheet.absoluteFillObject,
   },
   headerBg: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#09090B',
+    backgroundColor: colors.bgApp,
   },
   headerBorder: {
     position: 'absolute',
@@ -859,25 +1017,24 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: colors.borderSubtle,
   },
   headerContent: {
     flex: 1,
-    paddingTop:
-      Platform.OS === 'ios' ? 44 : (StatusBar.currentHeight || 24) + 4,
+    paddingTop: layout.getTopSafeArea(6),
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.md,
   },
   logoText: {
-    color: colors.white,
+    ...typography.getInterFontStyle('700'),
+    color: colors.textPrimary,
     fontSize: 20,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    letterSpacing: -0.2,
   },
   logoTextPurple: {
-    color: colors.primary,
+    color: colors.accentPrimary,
   },
   floatingHeaderRight: {
     flexDirection: 'row',
@@ -888,9 +1045,9 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: colors.bgSurface,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: colors.borderSubtle,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -898,34 +1055,28 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  avatarCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.accentPrimary,
     justifyContent: 'center',
     alignItems: 'center',
   },
   avatarText: {
     ...typography.tokens.button,
-
-    color: colors.white,
-    
+    color: colors.textPrimary,
   },
   avatarEmoji: {
     fontSize: 18,
   },
   content: {
-    paddingBottom: spacing.lg,
     backgroundColor: colors.background,
-    paddingTop: 60,
     gap: 20,
+  },
+  contentUnfiltered: {
+    paddingTop: 60,
+    paddingBottom: 8,
+  },
+  contentFiltered: {
+    paddingTop: 12,
+    paddingBottom: 4,
   },
   categoryContainer: {
     paddingVertical: 12,
@@ -935,13 +1086,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    top: Platform.OS === 'ios' ? 100 : (StatusBar.currentHeight || 24) + 56,
+    top: Platform.OS === 'ios' ? 104 : (StatusBar.currentHeight || 24) + 62,
     height: 60,
-    backgroundColor: colors.background,
+    backgroundColor: colors.bgApp,
     zIndex: 9,
+    elevation: 9,
     justifyContent: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
   },
   filterScroll: {
     paddingHorizontal: spacing.md,
@@ -952,20 +1104,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: radius.round,
-    backgroundColor: '#17171C',
+    backgroundColor: colors.bgSurface,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.04)',
+    borderColor: colors.borderSubtle,
   },
   chipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
+    backgroundColor: colors.accentPrimaryBg,
+    borderColor: colors.accentPrimary,
   },
   chipText: {
-    ...typography.tokens.navigation,
-    color: '#A1A1AA',
+    ...typography.tokens.button,
+    color: colors.textMeta,
   },
   chipTextActive: {
-    color: '#FFFFFF',
+    color: colors.textPrimary,
   },
   section: {
     gap: 12,
@@ -976,12 +1128,12 @@ const styles = StyleSheet.create({
   },
   sectionHeaderSpacing: {
     paddingHorizontal: 0,
-    marginTop: 8,
-    marginBottom: 8,
+    marginTop: 0,
+    marginBottom: 4,
   },
   gridListContent: {
     backgroundColor: colors.background,
-    paddingBottom: 40,
+    paddingBottom: layout.bottomBarClearance,
   },
   gridCardWrapper: {
     flex: 1,
@@ -994,59 +1146,44 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     paddingHorizontal: 8,
   },
-  footerLoader: {
-    paddingVertical: spacing.md,
-    justifyContent: 'center',
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 8,
-  },
-  loadingText: {
-    ...typography.tokens.caption,
-    fontSize: 11,
-
-    color: colors.textSecondary,
-    
-    fontWeight: '700',
-  },
   footerSpacing: {
     height: 40,
   },
-  skeletonBanner: {
-    height: 280,
-    backgroundColor: '#1E1E24',
+  skeletonScrollContent: {
+    paddingBottom: layout.bottomBarClearance,
+  },
+  heroSkeletonBox: {
+    height: HERO_HEIGHT,
     width: '100%',
+    position: 'relative',
+    backgroundColor: colors.bgApp,
   },
-  skeletonTitle: {
-    height: 18,
-    width: 120,
-    backgroundColor: '#1E1E24',
-    borderRadius: 4,
-    marginLeft: spacing.md,
-    marginBottom: spacing.xs,
+  heroSkeletonOverlay: {
+    position: 'absolute',
+    bottom: 20,
+    left: 16,
+    right: 16,
+    gap: 8,
   },
-  skeletonCardHorizontal: {
-    width: 130,
-    height: 190,
-    backgroundColor: '#1E1E24',
-    borderRadius: 12,
-  },
-  skeletonGrid: {
+  heroSkeletonMetaRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    gap: 16,
-    marginTop: spacing.md,
+    gap: 8,
+    marginTop: 2,
   },
-  skeletonCardGrid: {
-     width: '100%',
-    height: 190,
-    backgroundColor: '#1E1E24',
-    borderRadius: 12,
+  heroSkeletonActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 8,
+  },
+  heroSkeletonBtn: {
+    flex: 1,
+  },
+  skeletonContent: {
+    paddingTop: 8,
+    gap: 20,
   },
   statusBanner: {
-    backgroundColor: 'rgba(255,255,255,0.03)',
+    backgroundColor: colors.bgSurface,
     borderRadius: 8,
     marginHorizontal: spacing.md,
     marginTop: 8,
@@ -1054,7 +1191,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
+    borderColor: colors.borderSubtle,
   },
   statusDotRow: {
     flexDirection: 'row',
@@ -1067,43 +1204,41 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   statusText: {
-    ...typography.tokens.caption,
-    color: colors.textSecondary,
-    fontWeight: '500',
+    ...typography.tokens.metaMedium,
+    color: colors.textMeta,
   },
-numberedCardContainer: {
-  position: 'relative',
-  width: 130,
-  marginRight: spacing.sm,
-},
-numberBadge: {
-  position: 'absolute',
-  top: 7,
-  left: 7,
-  width: 24,
-  height: 24,
-  borderRadius: 12,
-  backgroundColor: 'rgba(0, 0, 0, 0.78)',
-  borderWidth: 1,
-  borderColor: 'rgba(255, 255, 255, 0.25)',
-  alignItems: 'center',
-  justifyContent: 'center',
-  zIndex: 10,
-},
-
-numberBadgeText: {
-  color: colors.white,
-  fontSize: 12,
-  fontWeight: '800',
-  lineHeight: 14,
-},
+  numberedCardContainer: {
+    position: 'relative',
+    width: 130,
+    marginRight: spacing.sm,
+  },
+  numberBadge: {
+    position: 'absolute',
+    top: 7,
+    left: 7,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(9, 9, 11, 0.85)',
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  numberBadgeText: {
+    ...typography.getInterFontStyle('700', {tabularNums: true}),
+    color: colors.textPrimary,
+    fontSize: 12,
+    lineHeight: 14,
+  },
   landscapeCard: {
     width: 180,
-    backgroundColor: '#17171C',
+    backgroundColor: colors.bgSurface,
     borderRadius: radius.md,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.05)',
+    borderColor: colors.borderSubtle,
   },
   landscapeImage: {
     width: '100%',
@@ -1115,22 +1250,21 @@ numberBadgeText: {
   },
   landscapeTitle: {
     ...typography.tokens.button,
-    color: colors.white,
+    color: colors.textPrimary,
     fontSize: 12,
   },
   landscapeYear: {
-    ...typography.tokens.caption,
-    color: colors.textSecondary,
-    fontSize: 10,
+    ...typography.tokens.microBadge,
+    color: colors.textMeta,
     marginTop: 2,
   },
   progressContainer: {
     height: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    backgroundColor: colors.bgSurfaceHover,
     width: '100%',
   },
   progressBar: {
     height: '100%',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.accentPrimary,
   },
 });

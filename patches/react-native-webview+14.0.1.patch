@@ -1,0 +1,553 @@
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+index f83033b..6d0e2c7 100644
+--- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -1,13 +1,27 @@
+ package com.reactnativecommunity.webview
+ 
++import android.app.Activity
+ import android.app.DownloadManager
+ import android.content.pm.ActivityInfo
++import android.content.res.Configuration
+ import android.graphics.Bitmap
++import android.graphics.Canvas
+ import android.graphics.Color
++import android.graphics.ColorFilter
++import android.graphics.Paint
++import android.graphics.PixelFormat
++import android.graphics.RectF
++import android.graphics.drawable.Drawable
++import android.graphics.drawable.GradientDrawable
+ import android.net.Uri
+ import android.os.Build
+ import android.os.Environment
++import android.os.Handler
++import android.os.Looper
+ import android.util.Log
++import android.view.GestureDetector
++import android.view.Gravity
++import android.view.MotionEvent
+ import android.view.View
+ import android.view.ViewGroup
+ import android.view.WindowManager
+@@ -15,13 +29,25 @@ import android.webkit.CookieManager
+ import android.webkit.DownloadListener
+ import android.webkit.WebSettings
+ import android.webkit.WebView
++import android.widget.FrameLayout
++import android.widget.ImageButton
++import android.widget.ImageView
++import android.widget.Toast
++import androidx.core.view.ViewCompat
++import androidx.core.view.WindowCompat
++import androidx.core.view.WindowInsetsCompat
+ import androidx.webkit.WebSettingsCompat
+ import androidx.webkit.WebViewFeature
++import com.facebook.react.bridge.Arguments
+ import com.facebook.react.bridge.ReadableArray
+ import com.facebook.react.bridge.ReadableMap
+ import com.facebook.react.common.MapBuilder
+ import com.facebook.react.common.build.ReactBuildConfig
++import com.facebook.react.modules.core.DeviceEventManagerModule
+ import com.facebook.react.uimanager.ThemedReactContext
++import kotlin.math.max
++import kotlin.math.min
++import kotlin.math.roundToInt
+ import org.json.JSONException
+ import org.json.JSONObject
+ import java.io.UnsupportedEncodingException
+@@ -34,6 +60,26 @@ val invalidCharRegex = "[\\\\/%\"]".toRegex()
+ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+     companion object {
+         const val NAME = "RNCWebView"
++        private const val BTN_SIZE_DP = 40f
++        private const val ICON_SIZE_DP = 22f
++        private const val PORTRAIT_BOTTOM_MARGIN_DP = 80f
++        private const val LANDSCAPE_BOTTOM_MARGIN_DP = 82f
++        private const val PORTRAIT_END_MARGIN_DP = 70f
++        private const val LANDSCAPE_END_MARGIN_DP = 70f
++
++        @Volatile
++        var isTrailerPlaying: Boolean = false
++            private set
++        private var trailerPlayingListener: ((Boolean) -> Unit)? = null
++
++        fun setTrailerPlaying(playing: Boolean) {
++            isTrailerPlaying = playing
++            trailerPlayingListener?.invoke(playing)
++        }
++
++        fun setTrailerPlayingListener(listener: ((Boolean) -> Unit)?) {
++            trailerPlayingListener = listener
++        }
+     }
+ 
+     private val TAG = "RNCWebViewManagerImpl"
+@@ -150,29 +196,411 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+                         return Bitmap.createBitmap(50, 50, Bitmap.Config.ARGB_8888)
+                     }
+ 
++                    private var overlayCleanup: (() -> Unit)? = null
++                    private var previousCutoutMode: Int = 0
++
++                    private fun emitJsEvent(eventName: String, params: com.facebook.react.bridge.WritableMap) {
++                        try {
++                            mWebView.themedReactContext
++                                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
++                                .emit(eventName, params)
++                        } catch (_: Throwable) {
++                            // Ignore if catalyst instance is tearing down
++                        }
++                    }
++
+                     override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                         if (mVideoView != null) {
+                             callback.onCustomViewHidden()
+                             return
+                         }
+-                        mVideoView = view
+                         mCustomViewCallback = callback
+-                        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+-                        mVideoView.systemUiVisibility = FULLSCREEN_SYSTEM_UI_VISIBILITY
+-                        activity.window.setFlags(
+-                            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+-                            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
++
++                        var lockedMode = "auto"
++                        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
++
++                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++                            val winLp = activity.window.attributes
++                            previousCutoutMode = winLp.layoutInDisplayCutoutMode
++                            winLp.layoutInDisplayCutoutMode =
++                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
++                            activity.window.attributes = winLp
++                        }
++                        WindowCompat.setDecorFitsSystemWindows(activity.window, false)
++                        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
++
++                        view.systemUiVisibility = FULLSCREEN_SYSTEM_UI_VISIBILITY
++                        view.setPadding(0, 0, 0, 0)
++
++                        val density = activity.resources.displayMetrics.density
++                        val btnSizePx = (BTN_SIZE_DP * density).roundToInt()
++                        val padPx = (((BTN_SIZE_DP - ICON_SIZE_DP) / 2f) * density).roundToInt()
++                        val hideHandler = Handler(Looper.getMainLooper())
++                        var lockButton: ImageButton? = null
++                        var lockBtnTargetVisible = true
++
++                        val hideRunnable = Runnable {
++                            lockBtnTargetVisible = false
++                            val btn = lockButton ?: return@Runnable
++                            btn.animate().cancel()
++                            btn.isClickable = false
++                            btn.animate()
++                                .alpha(0f)
++                                .setDuration(200L)
++                                .withEndAction {
++                                    btn.visibility = View.GONE
++                                }
++                                .start()
++                        }
++
++                        fun scheduleAutoHide() {
++                            hideHandler.removeCallbacks(hideRunnable)
++                            if (isTrailerPlaying) {
++                                hideHandler.postDelayed(hideRunnable, 3000L)
++                            }
++                        }
++
++                        fun showLockButton(autoHide: Boolean = true) {
++                            lockBtnTargetVisible = true
++                            val btn = lockButton ?: return
++                            hideHandler.removeCallbacks(hideRunnable)
++                            btn.animate().cancel()
++                            btn.visibility = View.VISIBLE
++                            btn.isClickable = true
++                            btn.animate()
++                                .alpha(1f)
++                                .setDuration(150L)
++                                .withEndAction(null)
++                                .start()
++                            if (autoHide) {
++                                scheduleAutoHide()
++                            }
++                        }
++
++                        fun hideLockButtonNow() {
++                            lockBtnTargetVisible = false
++                            hideHandler.removeCallbacks(hideRunnable)
++                            val btn = lockButton ?: return
++                            btn.animate().cancel()
++                            btn.isClickable = false
++                            btn.animate()
++                                .alpha(0f)
++                                .setDuration(200L)
++                                .withEndAction {
++                                    btn.visibility = View.GONE
++                                }
++                                .start()
++                        }
++
++                        setTrailerPlayingListener { playing ->
++                            if (playing) {
++                                if (lockButton?.visibility == View.VISIBLE) {
++                                    scheduleAutoHide()
++                                }
++                            } else {
++                                showLockButton()
++                            }
++                        }
++
++                        fun updateLockButtonVisual(btn: ImageButton, mode: String) {
++                            val locked = mode != "auto"
++                            val bg = GradientDrawable().apply {
++                                shape = GradientDrawable.OVAL
++                                setColor(if (locked) 0x80000000.toInt() else 0x00000000)
++                            }
++                            btn.background = bg
++                            val tintColor = if (locked) 0xFFC4B5FD.toInt() else 0xFFFFFFFF.toInt()
++                            btn.setImageDrawable(object : Drawable() {
++                                private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++                                    color = tintColor
++                                    style = Paint.Style.STROKE
++                                    strokeWidth = 2f * density
++                                    strokeCap = Paint.Cap.ROUND
++                                    strokeJoin = Paint.Join.ROUND
++                                }
++                                private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++                                    color = tintColor
++                                    style = Paint.Style.FILL
++                                }
++                                override fun draw(canvas: Canvas) {
++                                    val b = bounds
++                                    val cx = b.exactCenterX()
++                                    val cy = b.exactCenterY()
++                                    val s = ICON_SIZE_DP * density
++                                    val bodyW = s * 0.68f
++                                    val bodyH = s * 0.46f
++                                    val bodyRect = RectF(
++                                        cx - bodyW / 2f,
++                                        cy - bodyH * 0.08f,
++                                        cx + bodyW / 2f,
++                                        cy + bodyH * 0.92f
++                                    )
++                                    val corner = 2.5f * density
++                                    if (locked) {
++                                        canvas.drawRoundRect(bodyRect, corner, corner, fillPaint)
++                                    } else {
++                                        canvas.drawRoundRect(bodyRect, corner, corner, strokePaint)
++                                    }
++                                    val shackleW = bodyW * 0.58f
++                                    if (locked) {
++                                        val shackleRect = RectF(
++                                            cx - shackleW / 2f,
++                                            cy - bodyH * 0.72f,
++                                            cx + shackleW / 2f,
++                                            cy + bodyH * 0.14f
++                                        )
++                                        canvas.drawArc(shackleRect, 180f, 180f, false, strokePaint)
++                                        canvas.drawLine(shackleRect.left, cy - bodyH * 0.29f, shackleRect.left, bodyRect.top, strokePaint)
++                                        canvas.drawLine(shackleRect.right, cy - bodyH * 0.29f, shackleRect.right, bodyRect.top, strokePaint)
++                                    } else {
++                                        val shiftX = shackleW * 0.28f
++                                        val shackleTop = cy - bodyH * 0.94f
++                                        val shackleBottom = cy - bodyH * 0.20f
++                                        val shackleRect = RectF(
++                                            cx - shackleW / 2f + shiftX,
++                                            shackleTop,
++                                            cx + shackleW / 2f + shiftX,
++                                            shackleBottom
++                                        )
++                                        canvas.drawArc(shackleRect, 180f, 180f, false, strokePaint)
++                                        canvas.drawLine(shackleRect.right, (shackleTop + shackleBottom) / 2f, shackleRect.right, bodyRect.top, strokePaint)
++                                    }
++                                }
++                                override fun setAlpha(alpha: Int) {}
++                                override fun setColorFilter(colorFilter: ColorFilter?) {}
++                                @Deprecated("Deprecated in Java")
++                                override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
++                            })
++                            btn.contentDescription = if (locked) "Unlock rotation" else "Lock rotation"
++                        }
++
++                        var containerRef: FrameLayout? = null
++                        val gestureDetector = GestureDetector(
++                            activity,
++                            object : GestureDetector.SimpleOnGestureListener() {
++                                override fun onDoubleTap(e: MotionEvent): Boolean {
++                                    if (lockBtnTargetVisible) {
++                                        scheduleAutoHide()
++                                    }
++                                    return false
++                                }
++
++                                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
++                                    val btn = lockButton ?: return false
++                                    val container = containerRef ?: return false
++                                    if (btn.visibility == View.VISIBLE) {
++                                        val btnRect = android.graphics.Rect()
++                                        btn.getHitRect(btnRect)
++                                        if (btnRect.contains(e.x.roundToInt(), e.y.roundToInt())) {
++                                            return false
++                                        }
++                                    }
++                                    val topZonePx = container.paddingTop + (72f * density)
++                                    val bottomZonePx = container.height - 136f * density
++                                    if (e.y < topZonePx || e.y > bottomZonePx) {
++                                        showLockButton()
++                                        return false
++                                    }
++                                    if (isTrailerPlaying) {
++                                        if (lockBtnTargetVisible) {
++                                            hideLockButtonNow()
++                                        } else {
++                                            showLockButton()
++                                        }
++                                    } else {
++                                        showLockButton()
++                                    }
++                                    return false
++                                }
++                            }
+                         )
+-                        mVideoView.setBackgroundColor(Color.BLACK)
+-
+-                        // Since RN's Modals interfere with the View hierarchy
+-                        // we will decide which View to hide if the hierarchy
+-                        // does not match (i.e., the WebView is within a Modal)
+-                        // NOTE: We could use `mWebView.getRootView()` instead of `getRootView()`
+-                        // but that breaks the Modal's styles and layout, so we need this to render
+-                        // in the main View hierarchy regardless
++
++                        fun applyOverlayMargins(container: View, w: Int, h: Int) {
++                            val btn = lockButton ?: return
++                            if (w <= 0 || h <= 0) return
++                            val isLand = w > h
++                            val insets = ViewCompat.getRootWindowInsets(container)
++                            val nav = insets?.getInsets(WindowInsetsCompat.Type.navigationBars())
++                            val status = insets?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())
++                            val cutout = insets?.getInsets(WindowInsetsCompat.Type.displayCutout())
++                            val insetLeft = nav?.left ?: 0
++                            val insetBottom = nav?.bottom ?: 0
++                            val statusTop = status?.top ?: 0
++                            val cutoutTop = cutout?.top ?: 0
++                            val cutoutLeft = cutout?.left ?: 0
++                            val cutoutRight = cutout?.right ?: 0
++                            val insetRight = max(nav?.right ?: 0, cutoutRight)
++                            val extraTopGapPx = (8f * density).roundToInt() // Small breathing room below notch/status bar
++                            val measuredTop = max(statusTop, cutoutTop)
++                            val fallbackTop = (28f * density).roundToInt()
++                            val safeTopPx = if (isLand) {
++                                0
++                            } else {
++                                (if (measuredTop > 0) measuredTop else fallbackTop) + extraTopGapPx
++                            }
++                            if (
++                                container.paddingLeft != 0 ||
++                                container.paddingTop != safeTopPx ||
++                                container.paddingRight != 0 ||
++                                container.paddingBottom != 0
++                            ) {
++                                container.setPadding(0, safeTopPx, 0, 0)
++                            }
++                            view.translationX = 0f
++                            val viewLp = view.layoutParams as? FrameLayout.LayoutParams
++                            if (
++                                viewLp != null &&
++                                (viewLp.width != FrameLayout.LayoutParams.MATCH_PARENT ||
++                                    viewLp.height != FrameLayout.LayoutParams.MATCH_PARENT ||
++                                    viewLp.gravity != Gravity.CENTER)
++                            ) {
++                                viewLp.width = FrameLayout.LayoutParams.MATCH_PARENT
++                                viewLp.height = FrameLayout.LayoutParams.MATCH_PARENT
++                                viewLp.gravity = Gravity.CENTER
++                                view.post {
++                                    if (view.parent === container) {
++                                        view.layoutParams = viewLp
++                                    }
++                                }
++                            }
++                            val bottomMarginDp = if (isLand) LANDSCAPE_BOTTOM_MARGIN_DP else PORTRAIT_BOTTOM_MARGIN_DP
++                            val bottomMarginPx = (bottomMarginDp * density).roundToInt() + insetBottom
++                            val endMarginDp = if (isLand) LANDSCAPE_END_MARGIN_DP else PORTRAIT_END_MARGIN_DP
++                            val endMarginPx = (endMarginDp * density).roundToInt() + insetRight
++
++                            val lp = btn.layoutParams as? FrameLayout.LayoutParams ?: return
++                            if (lp.rightMargin != endMarginPx || lp.bottomMargin != bottomMarginPx) {
++                                lp.rightMargin = endMarginPx
++                                lp.bottomMargin = bottomMarginPx
++                                btn.post {
++                                    if (lockButton === btn) {
++                                        btn.layoutParams = lp
++                                    }
++                                }
++                            }
++                            if (ReactBuildConfig.DEBUG) {
++                                val rootParent = container.parent as? View
++                                val rootPaddingLeft = rootParent?.paddingLeft ?: -1
++                                val rootPaddingRight = rootParent?.paddingRight ?: -1
++                                Log.d(
++                                    "RNCWebViewFS",
++                                    "w=$w h=$h density=$density isLandscape=$isLand safeTopPx=$safeTopPx statusTop=$statusTop cutoutTop=$cutoutTop insetLeft=$insetLeft insetRight=$insetRight insetBottom=$insetBottom cutoutLeft=$cutoutLeft cutoutRight=$cutoutRight wrapper=(${container.left},${container.width},pad=${container.paddingLeft}/${container.paddingTop}/${container.paddingRight}) view=(${view.left},${view.width},tx=${view.translationX}) rootPad=$rootPaddingLeft/$rootPaddingRight bottomMarginPx=$bottomMarginPx endMarginPx=$endMarginPx"
++                                )
++                            }
++                        }
++
++                        val wrapper = object : FrameLayout(activity) {
++                            override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
++                                if (ev != null) {
++                                    val topZonePx = paddingTop + (72f * density)
++                                    val bottomZonePx = height - 136f * density
++                                    val inControlZone = ev.y < topZonePx || ev.y > bottomZonePx
++                                    if (inControlZone && lockBtnTargetVisible) {
++                                        when (ev.actionMasked) {
++                                            MotionEvent.ACTION_DOWN,
++                                            MotionEvent.ACTION_MOVE -> {
++                                                hideHandler.removeCallbacks(hideRunnable)
++                                            }
++                                            MotionEvent.ACTION_UP,
++                                            MotionEvent.ACTION_CANCEL -> {
++                                                scheduleAutoHide()
++                                            }
++                                        }
++                                    }
++                                    gestureDetector.onTouchEvent(ev)
++                                }
++                                return super.dispatchTouchEvent(ev)
++                            }
++
++                            override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
++                                super.onLayout(changed, left, top, right, bottom)
++                                applyOverlayMargins(this, right - left, bottom - top)
++                            }
++
++                            override fun onDetachedFromWindow() {
++                                ViewCompat.setOnApplyWindowInsetsListener(this, null)
++                                hideHandler.removeCallbacksAndMessages(null)
++                                lockButton?.animate()?.cancel()
++                                setTrailerPlayingListener(null)
++                                super.onDetachedFromWindow()
++                            }
++                        }
++                        ViewCompat.setOnApplyWindowInsetsListener(wrapper) { v, _ ->
++                            applyOverlayMargins(v, v.width, v.height)
++                            WindowInsetsCompat.CONSUMED
++                        }
++                        ViewCompat.setOnApplyWindowInsetsListener(view) { _, _ ->
++                            WindowInsetsCompat.CONSUMED
++                        }
++                        ViewCompat.setOnApplyWindowInsetsListener(mWebView) { _, _ ->
++                            WindowInsetsCompat.CONSUMED
++                        }
++                        containerRef = wrapper
++                        wrapper.setPadding(0, 0, 0, 0)
++                        wrapper.setBackgroundColor(Color.BLACK)
++                        wrapper.addView(view, FULLSCREEN_LAYOUT_PARAMS)
++
++                        val btn = ImageButton(activity).apply {
++                            scaleType = ImageView.ScaleType.FIT_CENTER
++                            setPadding(padPx, padPx, padPx, padPx)
++                            setOnClickListener {
++                                if (lockedMode == "auto") {
++                                    val isLand = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
++                                    lockedMode = if (isLand) "landscape" else "portrait"
++                                    activity.requestedOrientation = if (isLand) {
++                                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
++                                    } else {
++                                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
++                                    }
++                                    Toast.makeText(
++                                        activity,
++                                        if (isLand) "Locked to landscape" else "Locked to portrait",
++                                        Toast.LENGTH_SHORT
++                                    ).show()
++                                } else {
++                                    lockedMode = "auto"
++                                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
++                                    Toast.makeText(activity, "Auto-rotate on", Toast.LENGTH_SHORT).show()
++                                }
++                                updateLockButtonVisual(this, lockedMode)
++                                showLockButton()
++                                val modePayload = Arguments.createMap().apply {
++                                    putString("mode", lockedMode)
++                                }
++                                emitJsEvent("onOrientationModeChange", modePayload)
++                            }
++                        }
++                        updateLockButtonVisual(btn, lockedMode)
++                        lockButton = btn
++                        val initLand = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
++                        val initBottomDp = if (initLand) LANDSCAPE_BOTTOM_MARGIN_DP else PORTRAIT_BOTTOM_MARGIN_DP
++                        val initEndDp = if (initLand) LANDSCAPE_END_MARGIN_DP else PORTRAIT_END_MARGIN_DP
++                        val btnLp = FrameLayout.LayoutParams(btnSizePx, btnSizePx, Gravity.BOTTOM or Gravity.END).apply {
++                            rightMargin = (initEndDp * density).roundToInt()
++                            bottomMargin = (initBottomDp * density).roundToInt()
++                        }
++                        wrapper.addView(btn, btnLp)
++                        if (isTrailerPlaying) {
++                            scheduleAutoHide()
++                        }
++
++                        overlayCleanup = {
++                            ViewCompat.setOnApplyWindowInsetsListener(wrapper, null)
++                            ViewCompat.setOnApplyWindowInsetsListener(view, null)
++                            ViewCompat.setOnApplyWindowInsetsListener(mWebView, null)
++                            ViewCompat.requestApplyInsets(mWebView)
++                            hideHandler.removeCallbacksAndMessages(null)
++                            lockButton?.animate()?.cancel()
++                            setTrailerPlayingListener(null)
++                            lockButton = null
++                            containerRef = null
++                        }
++
++                        mVideoView = wrapper
++
+                         val rootView = rootView
+                         rootView.addView(mVideoView, FULLSCREEN_LAYOUT_PARAMS)
++                        ViewCompat.requestApplyInsets(wrapper)
+ 
+                         // Different root views, we are in a Modal
+                         if (rootView.rootView !== mWebView.rootView) {
+@@ -182,12 +610,17 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+                             mWebView.visibility = View.GONE
+                         }
+                         mWebView.themedReactContext.addLifecycleEventListener(this)
++                        emitJsEvent("onWebViewFullscreenChange", Arguments.createMap().apply {
++                            putBoolean("active", true)
++                        })
+                     }
+ 
+                     override fun onHideCustomView() {
+                         if (mVideoView == null) {
+                             return
+                         }
++                        overlayCleanup?.invoke()
++                        overlayCleanup = null
+ 
+                         // Same logic as above
+                         val rootView = rootView
+@@ -197,13 +630,22 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+                             // Same view hierarchy (no Modal)
+                             mWebView.visibility = View.VISIBLE
+                         }
++                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++                            val winLp = activity.window.attributes
++                            winLp.layoutInDisplayCutoutMode = previousCutoutMode
++                            activity.window.attributes = winLp
++                        }
++                        WindowCompat.setDecorFitsSystemWindows(activity.window, true)
+                         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+                         rootView.removeView(mVideoView)
+                         mCustomViewCallback.onCustomViewHidden()
+                         mVideoView = null
+                         mCustomViewCallback = null
+-                        activity.requestedOrientation = initialRequestedOrientation
+                         mWebView.themedReactContext.removeLifecycleEventListener(this)
++                        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
++                        emitJsEvent("onWebViewFullscreenChange", Arguments.createMap().apply {
++                            putBoolean("active", false)
++                        })
+                     }
+                 }
+             webChromeClient.setAllowsProtectedMedia(mAllowsProtectedMedia);

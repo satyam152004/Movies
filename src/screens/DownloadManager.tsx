@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
-  BackHandler,
   FlatList,
   Platform,
   StatusBar,
@@ -18,104 +17,27 @@ import {
 import {CacheStorage} from '../services/storage/cache.storage';
 import {DownloadService, DownloadRecord} from '../services/download.service';
 import {ScraperService} from '../services/scraper.service';
-import {colors, radius, spacing, typography} from '../theme';
+import {colors, radius, spacing, typography, layout} from '../theme';
 import Icon from 'react-native-vector-icons/Ionicons';
 import {DownloadCard} from '../components/cards/DownloadCard';
+import {FilterPill} from '../components/feedback/FilterPill';
+import {EmptyState} from '../components/feedback/EmptyState';
 import {Container} from '../components/layout/Container';
 import {CatalogItem} from '../data/models';
+import {formatDisplayTitle} from '../utils/formatDisplayTitle';
 
 interface DownloadManagerProps {
   onBack: () => void;
   onSelectItem?: (item: CatalogItem) => void;
+  onBrowsePress?: () => void;
 }
 
 type TabType = 'all' | 'downloading' | 'completed' | 'failed';
 
-interface DownloadedMovieCardProps {
-  task: any;
-  onPress: () => void;
-  onRemove: () => void;
-}
-
-const DownloadedMovieCard: React.FC<DownloadedMovieCardProps> = ({
-  task,
-  onPress,
-  onRemove,
-}) => {
-  return (
-    <View style={styles.horizontalCard}>
-      <TouchableOpacity
-        onPress={onPress}
-        activeOpacity={0.8}
-        style={styles.cardMainClickable}>
-        {/* Left: Image Thumbnail */}
-        <View style={styles.thumbnailContainer}>
-          {task.imageUrl ? (
-            <Image
-              source={{uri: task.imageUrl}}
-              style={styles.thumbnailImage}
-              resizeMode="cover"
-            />
-          ) : (
-            <View style={styles.thumbnailPlaceholder}>
-              <Icon
-                name="film-outline"
-                size={24}
-                color={colors.textSecondary}
-              />
-            </View>
-          )}
-          {/* Small check overlay in corner */}
-          <View style={styles.thumbnailCheckBadge}>
-            <Icon name="checkmark" size={10} color="#FFFFFF" />
-          </View>
-        </View>
-
-        {/* Middle: Info Content */}
-        <View style={styles.infoContainer}>
-          <View style={styles.completedTitleRow}>
-            <Text style={styles.cardTitle} numberOfLines={1}>
-              {task.movieTitle}
-            </Text>
-            <View style={styles.completedStatusBadge}>
-              <Text style={styles.completedStatusText}>Completed</Text>
-            </View>
-          </View>
-          <Text style={styles.cardSubtitle} numberOfLines={1}>
-            {task.resolution || 'HD'} • {task.fileSize || 'Unknown Size'}
-          </Text>
-          <Text style={styles.cardDetails}>
-            Offline Library • {task.year || '2026'}
-          </Text>
-        </View>
-      </TouchableOpacity>
-
-      {/* Right: Actions */}
-      <View style={styles.rightActions}>
-        <TouchableOpacity
-          onPress={onPress}
-          style={styles.playButton}
-          activeOpacity={0.7}
-          accessibilityLabel="Play downloaded video">
-          <Icon name="play-circle" size={32} color={colors.primary} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={onRemove}
-          style={styles.deleteButton}
-          activeOpacity={0.7}
-          accessibilityLabel="Delete download"
-          accessibilityRole="button">
-          <Icon name="trash-outline" size={16} color="rgba(255,255,255,0.4)" />
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
-};
-
 export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
   onBack,
   onSelectItem,
+  onBrowsePress,
 }) => {
   const [downloads, setDownloads] = useState<DownloadRecord[]>([]);
   const [activeTab, setActiveTab] = useState<TabType>('all');
@@ -144,21 +66,10 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
     };
     loadCatalogCache();
 
-    const backAction = () => {
-      onBack();
-      return true;
-    };
-
-    const backHandler = BackHandler.addEventListener(
-      'hardwareBackPress',
-      backAction,
-    );
-
     return () => {
       service.removeListener(unsubscribe);
-      backHandler.remove();
     };
-  }, [onBack]);
+  }, []);
 
   const handlePause = (id: string) => {
     DownloadService.getInstance().pauseDownload(id);
@@ -260,7 +171,8 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
       eta: record.eta,
       logs: record.logs,
       imageUrl: record.imageUrl || matchedItem?.imageUrl,
-      resolution: matchedItem?.resolution || 'HD',
+      moviePageUrl: record.moviePageUrl || matchedItem?.url,
+      resolution: record.resolution || matchedItem?.resolution || 'HD',
     };
   };
 
@@ -287,16 +199,54 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
   };
 
   // Status bar offset calculation
-  const safeAreaTop =
-    Platform.OS === 'ios' ? 44 : (StatusBar.currentHeight || 24) + 4;
+  const safeAreaTop = layout.getTopSafeArea();
 
-  const handleSelectCatalogItem = (movieTitle: string) => {
-    const matchedItem = catalogCache.find(
-      item =>
-        item.title.toLowerCase().trim() === movieTitle.toLowerCase().trim(),
-    );
-    if (matchedItem && onSelectItem) {
+  const handleOpenMovieDetails = async (task: any) => {
+    if (!onSelectItem) {
+      return;
+    }
+
+    if (task.moviePageUrl) {
+      onSelectItem({
+        title: task.movieTitle,
+        url: task.moviePageUrl,
+        imageUrl: task.imageUrl || '',
+      });
+      return;
+    }
+
+    const cleanTarget = task.movieTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+      .trim();
+    const matchedItem = catalogCache.find(item => {
+      const cleanItem = item.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '')
+        .trim();
+      return (
+        cleanTarget.startsWith(cleanItem) || cleanItem.startsWith(cleanTarget)
+      );
+    });
+    if (matchedItem) {
       onSelectItem(matchedItem);
+      return;
+    }
+
+    // Fallback for older downloads started from Search before moviePageUrl was saved
+    try {
+      const query = formatDisplayTitle(task.movieTitle).replace(
+        /\(\d{4}\)/g,
+        '',
+      ).trim();
+      if (query) {
+        const results = await ScraperService.getInstance().searchMovies(query);
+        if (results && results.length > 0) {
+          onSelectItem(results[0]);
+        }
+      }
+    } catch (e) {
+      console.warn('Failed resolving movie detail page from download card', e);
     }
   };
 
@@ -311,13 +261,20 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
 
   const renderEmptyState = (message: string) => {
     return (
-      <View style={styles.emptyTabContainer}>
-        <View style={styles.emptyIconCircle}>
-          <Icon name="arrow-down-outline" size={32} color={colors.primary} />
-        </View>
-        <Text style={styles.emptyTitle}>No downloads</Text>
-        <Text style={styles.emptyDesc}>{message}</Text>
-      </View>
+      <EmptyState
+        icon={
+          <Icon
+            name="arrow-down-outline"
+            size={28}
+            color={colors.accentPrimary}
+          />
+        }
+        title="No downloads"
+        description={message}
+        actionTitle="Browse movies"
+        actionVariant="secondary"
+        onAction={onBrowsePress || onBack}
+      />
     );
   };
 
@@ -338,8 +295,11 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
                   <TouchableOpacity
                     onPress={() => setActiveTab('downloading')}
                     style={styles.viewAllBtn}
-                    activeOpacity={0.7}>
-                    <Text style={styles.viewAllText}>View All</Text>
+                    hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="View all downloading">
+                    <Text style={styles.viewAllText}>View all</Text>
                     <Icon
                       name="chevron-forward"
                       size={14}
@@ -357,6 +317,7 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
                     onResume={() => handleResume(task.id)}
                     onCancel={() => handleCancel(task.id)}
                     onRemove={() => handleRemove(task.id)}
+                    onPressMovie={() => handleOpenMovieDetails(task)}
                     onToggleLogs={() =>
                       setExpandedLogId(
                         expandedLogId === task.id ? null : task.id,
@@ -400,6 +361,7 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
             <View style={styles.headerRight}>
               <TouchableOpacity
                 style={styles.headerIconBtn}
+                hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                 onPress={() => {
                   setIsSearching(false);
                   setSearchQuery('');
@@ -408,8 +370,8 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
                 accessibilityLabel="Close search"
                 accessibilityRole="button">
                 <Icon
-                  name="close-outline"
-                  size={24}
+                  name="close"
+                  size={22}
                   color={colors.textPrimary}
                 />
               </TouchableOpacity>
@@ -423,6 +385,7 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
             <View style={styles.headerRight}>
               <TouchableOpacity
                 style={styles.headerIconBtn}
+                hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                 onPress={() => setIsSearching(true)}
                 activeOpacity={0.7}
                 accessibilityLabel="Search downloads"
@@ -438,45 +401,39 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
         )}
       </View>
 
-      {/* Filter Tabs (Only shown if downloads exist) */}
+      {/* Filter Tabs */}
       <View style={styles.tabsContainer}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          overScrollMode="never"
-          bounces={false}
-          contentContainerStyle={styles.tabsScrollContent}>
+        <View style={styles.tabsScrollContent}>
           {(['all', 'downloading', 'completed', 'failed'] as TabType[]).map(
-            tab => (
-              <TouchableOpacity
-                key={tab}
-                style={[
-                  styles.tabItem,
-                  activeTab === tab && styles.tabItemActive,
-                ]}
-                onPress={() => {
-                  setActiveTab(tab);
-                  const clickTime = new Date().toLocaleTimeString();
-                  ScraperService.getInstance().log(
-                    `Download Tab clicked: "${tab}" at ${clickTime}`,
-                    'info',
-                  );
-                }}
-                activeOpacity={0.7}
-                accessibilityLabel={`${tab} filter`}
-                accessibilityRole="tab">
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.tabText,
-                    activeTab === tab && styles.tabTextActive,
-                  ]}>
-                  {`${tab.charAt(0).toUpperCase() + tab.slice(1)} (${counts[tab] || 0})`}
-                </Text>
-              </TouchableOpacity>
-            ),
+            tab => {
+              const tabLabel =
+                tab === 'all'
+                  ? 'All'
+                  : tab === 'downloading'
+                  ? 'Active'
+                  : tab === 'completed'
+                  ? 'Done'
+                  : 'Failed';
+              return (
+                <FilterPill
+                  key={tab}
+                  label={tabLabel}
+                  count={counts[tab] || 0}
+                  active={activeTab === tab}
+                  style={styles.compactPill}
+                  onPress={() => {
+                    setActiveTab(tab);
+                    const clickTime = new Date().toLocaleTimeString();
+                    ScraperService.getInstance().log(
+                      `Download Tab clicked: "${tab}" at ${clickTime}`,
+                      'info',
+                    );
+                  }}
+                />
+              );
+            },
           )}
-        </ScrollView>
+        </View>
       </View>
 
       {/* Populated State Renderer */}
@@ -498,6 +455,7 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
               onResume={() => handleResume(item.id)}
               onCancel={() => handleCancel(item.id)}
               onRemove={() => handleRemove(item.id)}
+              onPressMovie={() => handleOpenMovieDetails(item)}
               onToggleLogs={() =>
                 setExpandedLogId(expandedLogId === item.id ? null : item.id)
               }
@@ -523,6 +481,7 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
               onResume={() => handleResume(item.id)}
               onCancel={() => handleCancel(item.id)}
               onRemove={() => handleRemove(item.id)}
+              onPressMovie={() => handleOpenMovieDetails(item)}
               onToggleLogs={() =>
                 setExpandedLogId(expandedLogId === item.id ? null : item.id)
               }
@@ -546,6 +505,7 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
               task={item}
               onPlay={() => handlePlayOffline(item)}
               onRemove={() => handleRemove(item.id)}
+              onPressMovie={() => handleOpenMovieDetails(item)}
             />
           )}
         />
@@ -570,6 +530,7 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
               task={item}
               onPlay={() => handlePlayOffline(item)}
               onRemove={() => handleRemove(item.id)}
+              onPressMovie={() => handleOpenMovieDetails(item)}
             />
           )}
         />
@@ -597,15 +558,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   headerTitle: {
-    color: '#FFFFFF',
-    fontSize: 20,
-    fontWeight: '800',
+    ...typography.tokens.pageTitle,
+    color: colors.textPrimary,
   },
   headerSubtitle: {
-    ...typography.tokens.secondary,
-
-    color: colors.textSecondary,
-    
+    ...typography.tokens.meta,
+    color: colors.textMeta,
     marginTop: 4,
   },
   headerRight: {
@@ -617,57 +575,41 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: colors.bgSurface,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: colors.borderSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerSearchInput: {
-    ...typography.tokens.bodyMedium,
-
-    color: '#FFFFFF',
-    
+    ...typography.getInterFontStyle('500'),
+    fontSize: typography.sizes.sm,
+    color: colors.textPrimary,
     padding: 0,
-    fontWeight: typography.weights.semibold,
   },
   tabsContainer: {
-    height: 48,
-    marginTop: 16,
-    marginBottom: 8,
+    paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+    borderBottomColor: colors.borderSubtle,
   },
   tabsScrollContent: {
     paddingHorizontal: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
-    flexGrow: 1,
     justifyContent: 'space-between',
+    gap: 6,
   },
-  tabItem: {
-    paddingHorizontal: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
-    height: '100%',
-    borderBottomWidth: 3,
-    borderBottomColor: 'transparent',
+  compactPill: {
+    flex: 1,
+    paddingHorizontal: 6,
+    minHeight: 34,
   },
-  tabItemActive: {
-    borderBottomColor: colors.primary,
-  },
-  tabText: {
-    ...typography.tokens.secondary,
-    fontSize: 12.5,
-    fontWeight: typography.weights.bold,
-    color: colors.textSecondary,
-  },
-  tabTextActive: {
-    color: colors.primary,
+  emptyBrowseBtn: {
+    minWidth: 160,
   },
   emptyScroll: {
     flexGrow: 1,
-    paddingBottom: 40,
+    paddingBottom: layout.bottomBarClearance,
   },
   emptyStateContainer: {
     alignItems: 'center',
@@ -679,54 +621,48 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 38,
-    backgroundColor: 'rgba(144, 97, 249, 0.1)',
+    backgroundColor: colors.accentPrimaryBg,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 24,
     borderWidth: 1,
-    borderColor: 'rgba(144, 97, 249, 0.2)',
+    borderColor: colors.accentPrimaryBorder,
   },
   emptyTitle: {
-    color: '#FFFFFF',
-    fontSize: 22,
-    fontWeight: typography.weights.bold,
+    ...typography.tokens.pageTitle,
+    color: colors.textPrimary,
     marginBottom: 8,
     textAlign: 'center',
   },
   emptyDesc: {
-    ...typography.tokens.body,
-
-    color: colors.textSecondary,
-    
+    ...typography.tokens.meta,
+    color: colors.textMeta,
     textAlign: 'center',
-    lineHeight: 22,
     marginBottom: 24,
   },
   browseBtn: {
-    height: 44,
+    height: 48,
     paddingHorizontal: 28,
     borderRadius: radius.round,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.accentPrimarySolid,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 36,
   },
   browseBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: typography.weights.semibold,
+    ...typography.tokens.button,
+    color: colors.textPrimary,
   },
   infoSection: {
     width: '100%',
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderTopColor: colors.borderSubtle,
     paddingTop: 24,
     gap: 16,
   },
   infoSectionTitle: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: typography.weights.semibold,
+    ...typography.tokens.cardTitle,
+    color: colors.textPrimary,
     marginBottom: 4,
   },
   infoRow: {
@@ -739,15 +675,12 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   infoRowTitle: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: typography.weights.semibold,
+    ...typography.tokens.cardTitle,
+    color: colors.textPrimary,
   },
   infoRowDesc: {
-    ...typography.tokens.secondary,
-
-    color: colors.textSecondary,
-    
+    ...typography.tokens.meta,
+    color: colors.textMeta,
   },
   listHeaderContainer: {
     paddingTop: 2,
@@ -762,9 +695,8 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   sectionHeaderTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: typography.weights.bold,
+    ...typography.tokens.pageTitle,
+    color: colors.textPrimary,
   },
   viewAllBtn: {
     flexDirection: 'row',
@@ -772,11 +704,8 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   viewAllText: {
-    ...typography.tokens.secondary,
-
-    color: colors.primary,
-    
-    fontWeight: typography.weights.bold,
+    ...typography.tokens.button,
+    color: colors.accentPrimary,
   },
   sectionListGap: {
     gap: 12,
@@ -792,23 +721,24 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     padding: spacing.md,
     gap: 16,
-    paddingBottom: 40,
+    paddingBottom: layout.bottomBarClearance,
   },
   gridListContent: {
     flexGrow: 1,
     paddingVertical: spacing.md,
-    paddingBottom: 40,
+    paddingBottom: layout.bottomBarClearance,
   },
   horizontalCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#171923',
-    borderRadius: 16,
+    backgroundColor: colors.bgSurface,
+    borderRadius: radius.card,
     padding: 12,
     marginVertical: 4,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.05)',
+    borderColor: colors.borderSubtle,
+    minHeight: 138,
   },
   cardMainClickable: {
     flex: 1,
@@ -818,8 +748,10 @@ const styles = StyleSheet.create({
   thumbnailContainer: {
     width: 76,
     height: 114,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderRadius: radius.compactControl,
+    backgroundColor: colors.bgSurfaceHover,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
     overflow: 'hidden',
     position: 'relative',
   },
@@ -836,7 +768,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 4,
     right: 4,
-    backgroundColor: 'rgba(9, 9, 11, 0.75)',
+    backgroundColor: colors.bgSurface,
     borderRadius: 8,
     padding: 2,
   },
@@ -855,34 +787,28 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    backgroundColor: colors.statusSuccessBg,
+    borderWidth: 1,
+    borderColor: colors.statusSuccessBorder,
     marginLeft: 6,
   },
   completedStatusText: {
-    ...typography.tokens.label,
-    fontSize: 10,
-    fontWeight: typography.weights.bold,
-    color: colors.success,
+    ...typography.tokens.microBadge,
+    color: colors.statusSuccess,
   },
   cardTitle: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: typography.weights.bold,
+    ...typography.tokens.cardTitle,
+    color: colors.textPrimary,
     flex: 1,
   },
   cardSubtitle: {
-    ...typography.tokens.caption,
-
-    color: colors.textSecondary,
-    
+    ...typography.tokens.meta,
+    color: colors.textMeta,
     marginBottom: 4,
   },
   cardDetails: {
-    ...typography.tokens.caption,
-    fontSize: 11,
-
-    color: 'rgba(255, 255, 255, 0.4)',
-    
+    ...typography.tokens.storageStrip,
+    color: colors.textMutedAccessible,
   },
   rightActions: {
     flexDirection: 'row',
@@ -896,9 +822,8 @@ const styles = StyleSheet.create({
     padding: 8,
   },
   sectionHeaderDownloaded: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
+    ...typography.tokens.pageTitle,
+    color: colors.textPrimary,
     marginBottom: -4,
     marginTop: 6,
   },

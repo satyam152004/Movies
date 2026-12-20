@@ -1,13 +1,13 @@
-import React from 'react';
+import React, {useState} from 'react';
 import {
   View,
   TextInput,
   TouchableOpacity,
-  Text,
   StyleSheet,
+  ViewStyle,
 } from 'react-native';
-import {colors, radius, typography} from '../../theme';
 import Icon from 'react-native-vector-icons/Ionicons';
+import {colors, radius, typography} from '../../theme';
 
 interface SearchInputProps {
   value: string;
@@ -15,40 +15,66 @@ interface SearchInputProps {
   placeholder?: string;
   onClear?: () => void;
   onSubmit?: () => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  style?: ViewStyle;
 }
 
 export const SearchInput: React.FC<SearchInputProps> = ({
   value,
   onChangeText,
-  placeholder = 'Search here...',
+  placeholder = 'Search movies or shows...',
   onClear,
   onSubmit,
+  onFocus,
+  onBlur,
+  style,
 }) => {
+  const [isFocused, setIsFocused] = useState(false);
+
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        isFocused && styles.containerFocused,
+        style,
+      ]}>
       <Icon
         name="search-outline"
         size={18}
-        color={colors.textMuted}
-        style={{marginRight: 8}}
+        color={isFocused ? colors.accentPrimary : colors.textMutedAccessible}
+        style={styles.searchIcon}
       />
       <TextInput
         style={styles.input}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={colors.textMuted}
+        placeholderTextColor={colors.textMutedAccessible}
+        selectionColor={colors.accentPrimary}
         autoCapitalize="none"
         autoCorrect={false}
         returnKeyType="search"
         onSubmitEditing={onSubmit}
+        onFocus={() => {
+          setIsFocused(true);
+          onFocus?.();
+        }}
+        onBlur={() => {
+          setIsFocused(false);
+          onBlur?.();
+        }}
+        accessibilityLabel={placeholder}
       />
       {value.length > 0 && (
         <TouchableOpacity
           onPress={onClear || (() => onChangeText(''))}
           activeOpacity={0.7}
-          style={styles.clearBtn}>
-          <Icon name="close-circle" size={16} color={colors.textMuted} />
+          style={styles.clearBtn}
+          hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
+          accessibilityRole="button"
+          accessibilityLabel="Clear search text">
+          <Icon name="close-circle" size={18} color={colors.textMeta} />
         </TouchableOpacity>
       )}
     </View>
@@ -59,33 +85,32 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: colors.bgSurface,
     borderRadius: radius.search,
     height: 48,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderSubtle,
+  },
+  containerFocused: {
+    borderColor: colors.accentPrimary,
   },
   searchIcon: {
-    fontSize: 16,
     marginRight: 8,
   },
   input: {
-    ...typography.tokens.body,
-
+    ...typography.getInterFontStyle('500'),
+    fontSize: typography.sizes.sm,
     flex: 1,
     color: colors.textPrimary,
-    
-    fontWeight: typography.weights.medium,
     height: '100%',
     padding: 0,
   },
   clearBtn: {
-    padding: 6,
-  },
-  clearIcon: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: 'bold',
+    width: 32,
+    height: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: -4,
   },
 });

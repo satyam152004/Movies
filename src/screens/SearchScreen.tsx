@@ -21,14 +21,24 @@ import {
   radius as themeRadius,
   spacing as themeSpacing,
   typography,
+  layout,
 } from '../theme';
 import {MovieCard} from '../components/cards/MovieCard';
+import {AppButton} from '../components/buttons/AppButton';
+import {
+  SkeletonProvider,
+  SkeletonBone,
+  GridSkeleton,
+  ListFooterSkeleton,
+} from '../components/feedback/Skeletons';
 import {ScraperService} from '../services/scraper.service';
 import Icon from 'react-native-vector-icons/Ionicons';
 import {formatDisplayTitle} from '../utils/formatDisplayTitle';
 import {VoiceSearchService} from '../services/voiceSearch.service';
 import {MovieMetadataResolver} from '../services/movieMetadataResolver';
 import {MovieGroup} from '../models/movie.types';
+import {groupCatalogItems} from '../utils/movieGrouping';
+import {LibraryStorage} from '../services/storage/library.storage';
 
 import {useProfile} from '../hooks/useProfile';
 
@@ -51,15 +61,17 @@ interface SearchScreenProps {
 
 type FilterType = 'all' | '4k' | '1080p' | 'dual' | 'hevc';
 
-// Premium OTT Design Tokens (Layered Depth Backgrounds)
+// Cinematic Dark tokens alias mapped directly to centralized src/theme/colors
 const colors = {
-  background: '#050506', // Base screen bg
-  headerBg: '#050506', // Opaque sticky header bg
-  card: '#121218', // Card elevated bg
-  primary: '#8B5CF6', // Purple Accent
-  text: '#FFFFFF',
-  secondaryText: '#A1A1AA',
-  border: 'rgba(255, 255, 255, 0.06)',
+  background: themeColors.bgApp,
+  headerBg: themeColors.bgApp,
+  card: themeColors.bgSurface,
+  primary: themeColors.accentPrimary,
+  primarySolid: themeColors.accentPrimarySolid,
+  text: themeColors.textPrimary,
+  secondaryText: themeColors.textMeta,
+  mutedText: themeColors.textMutedAccessible,
+  border: themeColors.borderSubtle,
 };
 
 const BROWSE_CATEGORIES = [
@@ -172,36 +184,6 @@ const HorizontalPosterCard: React.FC<{
         </View>
       </View>
     </ScalePressable>
-  );
-};
-
-const Shimmer: React.FC<{style?: any}> = ({style}) => {
-  const animatedValue = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(animatedValue, {
-          toValue: 1,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(animatedValue, {
-          toValue: 0,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-      ]),
-    ).start();
-  }, []);
-
-  const opacity = animatedValue.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.25, 0.6],
-  });
-
-  return (
-    <Animated.View style={[style, {opacity, backgroundColor: '#1E1E24'}]} />
   );
 };
 
@@ -395,7 +377,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
       ) {
         return;
       }
-      console.error('Live search error:', err);
+      console.warn('Live search error:', err);
     }
   };
 
@@ -490,24 +472,47 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     };
   }, [searchResults]);
 
+  const [continueWatchingData, setContinueWatchingData] = useState<
+    Array<{item: CatalogItem; progress: number}>
+  >([]);
+
+  useEffect(() => {
+    let active = true;
+    LibraryStorage.getContinueWatching()
+      .then(entries => {
+        if (!active || !Array.isArray(entries)) return;
+        const mapped = entries
+          .filter(
+            (e: any) =>
+              e &&
+              e.item &&
+              typeof e.progress === 'number' &&
+              e.progress > 0,
+          )
+          .map((e: any) => ({item: e.item as CatalogItem, progress: e.progress}));
+        setContinueWatchingData(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const enrichedSearchResults = useMemo(() => {
     if (enrichedSearchGroups.length > 0) {
-      return searchResults.map(item => {
-        const group = enrichedSearchGroups.find(g =>
-          g.releases.some(r => r.url === item.url) || g.representativeItem.url === item.url
-        );
-        if (group) {
-          return {
-            ...item,
-            imageUrl: group.imageUrl || item.imageUrl,
-            rating: group.rating !== undefined ? group.rating : item.rating,
-            year: group.year || item.year,
-          };
-        }
-        return item;
-      });
+      return enrichedSearchGroups.map(group => ({
+        ...group.representativeItem,
+        imageUrl: group.imageUrl || group.representativeItem.imageUrl,
+        rating:
+          group.rating !== undefined
+            ? group.rating
+            : group.representativeItem.rating,
+        year: group.year || group.representativeItem.year,
+      }));
     }
-    return searchResults;
+    return groupCatalogItems(searchResults).map(
+      group => group.representativeItem,
+    );
   }, [enrichedSearchGroups, searchResults]);
 
   const displayItems = search ? enrichedSearchResults : items;
@@ -524,8 +529,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     return items.slice(0, 6);
   }, [items]);
 
-  const continueWatchingItems = useMemo(() => items.slice(6, 12), [items]);
-  const popularItems = useMemo(() => items.slice(12, 18), [items]);
+  const popularItems = useMemo(() => items.slice(6, 18), [items]);
 
   const renderGridCard = ({item}: {item: CatalogItem}) => (
     <View style={styles.gridCardWrapper}>
@@ -535,7 +539,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
 
   const highlightText = (text: string, query: string) => {
     if (!query) {
-      return <Text>{text}</Text>;
+      return <Text style={styles.suggestionTitleText}>{text}</Text>;
     }
     const parts = text.split(new RegExp(`(${query})`, 'gi'));
     return (
@@ -546,7 +550,9 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               {part}
             </Text>
           ) : (
-            <Text key={i}>{part}</Text>
+            <Text key={i} style={styles.suggestionTitleText}>
+              {part}
+            </Text>
           ),
         )}
       </Text>
@@ -578,7 +584,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               {highlightText(formatDisplayTitle(item.title), search)}
               <Text style={styles.suggestionMeta}>
                 {item.year ? `${item.year}` : 'Movie'}
-                {item.resolution ? ` • ${item.resolution}` : ''}
+                {item.resolution ? ` · ${item.resolution}` : ''}
               </Text>
             </View>
             <Icon
@@ -598,10 +604,9 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
       return <View style={{height: 40}} />;
     }
     return (
-      <View style={styles.footerLoader}>
-        <Icon name="ellipsis-horizontal" size={24} color={colors.primary} />
-        <Text style={styles.loadingText}>Loading more search results...</Text>
-      </View>
+      <SkeletonProvider accessibilityLabel="Loading more search results">
+        <ListFooterSkeleton />
+      </SkeletonProvider>
     );
   };
 
@@ -613,10 +618,10 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           <View style={styles.recentSection}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.titleWithSubtitle}>
-                <Text style={styles.sectionTitle}>Recent Searches</Text>
+                <Text style={styles.sectionTitle}>Recent searches</Text>
               </View>
               <TouchableOpacity onPress={clearAllRecentSearches}>
-                <Text style={styles.clearAllBtn}>Clear All</Text>
+                <Text style={styles.clearAllBtn}>Clear all</Text>
               </TouchableOpacity>
             </View>
             <View style={styles.recentList}>
@@ -656,7 +661,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           <View style={styles.trendingSection}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.titleWithSubtitle}>
-                <Text style={styles.sectionTitle}>Trending Today</Text>
+                <Text style={styles.sectionTitle}>Trending today</Text>
                 <Text style={styles.sectionSubtitle}>
                   Most searched this week
                 </Text>
@@ -667,34 +672,15 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.trendingScroll}>
               {trendingItems.map((item, index) => (
-                <ScalePressable
-                  key={item.url}
-                  onPress={() => onSelectItem(item)}
-                  style={styles.trendingCard}>
-                  {item.imageUrl ? (
-                    <Image
-                      source={{uri: item.imageUrl}}
-                      style={styles.trendingPoster}
-                    />
-                  ) : (
-                    <View
-                      style={[styles.trendingPoster, styles.posterFallback]}
-                    />
-                  )}
-                  <View style={styles.rankBadge}>
-                    <Text style={styles.rankText}>{index + 1}</Text>
-                  </View>
-                  <View style={styles.trendingMeta}>
-                    <Text style={styles.trendingTitle} numberOfLines={1}>
-                      {formatDisplayTitle(item.title)}
-                    </Text>
-                    <View style={styles.trendingMetaRow}>
-                      <Text style={styles.trendingSubtitleText}>
-                        {item.year || '2026'}
-                      </Text>
-                    </View>
-                  </View>
-                </ScalePressable>
+                <View key={item.url} style={styles.trendingCardGap}>
+                  <MovieCard
+                    item={item}
+                    rating={item.rating}
+                    width={150}
+                    rank={index + 1}
+                    onPress={() => onSelectItem(item)}
+                  />
+                </View>
               ))}
             </ScrollView>
           </View>
@@ -713,8 +699,18 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               <TouchableOpacity
                 onPress={() =>
                   onViewAllPress('All Movie Catalog', items, 'latest')
-                }>
-                <Text style={styles.clearAllBtn}>View All →</Text>
+                }
+                style={styles.viewAllRow}
+                hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
+                accessibilityRole="button"
+                accessibilityLabel="View all movies">
+                <Text style={styles.clearAllBtn}>View all</Text>
+                <Icon
+                  name="chevron-forward"
+                  size={14}
+                  color={colors.primary}
+                  style={styles.viewAllChevron}
+                />
               </TouchableOpacity>
             )}
           </View>
@@ -739,12 +735,12 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           </ScrollView>
         </View>
 
-        {/* Continue Watching Section */}
-        {continueWatchingItems.length > 0 && (
+        {/* Continue Watching Section (only rendered when real progress exists) */}
+        {continueWatchingData.length > 0 && (
           <View style={styles.trendingSection}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.titleWithSubtitle}>
-                <Text style={styles.sectionTitle}>Continue Watching</Text>
+                <Text style={styles.sectionTitle}>Continue watching</Text>
                 <Text style={styles.sectionSubtitle}>
                   Pick up where you left off
                 </Text>
@@ -754,12 +750,40 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.trendingScroll}>
-              {continueWatchingItems.map(item => (
-                <HorizontalPosterCard
+              {continueWatchingData.map(({item, progress}) => (
+                <ScalePressable
                   key={item.url}
-                  item={item}
                   onPress={() => onSelectItem(item)}
-                />
+                  style={styles.horizontalCardContainer}>
+                  <View style={styles.continuePosterWrap}>
+                    {item.imageUrl ? (
+                      <Image
+                        source={{uri: item.imageUrl}}
+                        style={styles.horizontalCardPoster}
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.horizontalCardPoster,
+                          styles.posterFallback,
+                        ]}
+                      />
+                    )}
+                    <View style={styles.continueProgressTrack}>
+                      <View
+                        style={[
+                          styles.continueProgressFill,
+                          {width: `${Math.min(100, Math.max(4, progress))}%`},
+                        ]}
+                      />
+                    </View>
+                  </View>
+                  <View style={styles.horizontalCardMeta}>
+                    <Text style={styles.horizontalCardTitle} numberOfLines={1}>
+                      {formatDisplayTitle(item.title)}
+                    </Text>
+                  </View>
+                </ScalePressable>
               ))}
             </ScrollView>
           </View>
@@ -770,7 +794,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           <View style={styles.trendingSection}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.titleWithSubtitle}>
-                <Text style={styles.sectionTitle}>Popular This Week</Text>
+                <Text style={styles.sectionTitle}>Popular this week</Text>
                 <Text style={styles.sectionSubtitle}>
                   Top rated movies globally
                 </Text>
@@ -781,11 +805,14 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.trendingScroll}>
               {popularItems.map(item => (
-                <HorizontalPosterCard
-                  key={item.url}
-                  item={item}
-                  onPress={() => onSelectItem(item)}
-                />
+                <View key={item.url} style={styles.trendingCardGap}>
+                  <MovieCard
+                    item={item}
+                    rating={item.rating}
+                    width={130}
+                    onPress={() => onSelectItem(item)}
+                  />
+                </View>
               ))}
             </ScrollView>
           </View>
@@ -794,86 +821,18 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     );
   };
 
-  const renderTopMatch = () => {
-    return null;
-    const title = formatDisplayTitle(topMatchItem.title);
-    return (
-      <View style={styles.topMatchSection}>
-        <View style={styles.topMatchBadge}>
-          <Text style={styles.topMatchBadgeText}>TOP MATCH</Text>
-        </View>
-        <TouchableOpacity
-          style={styles.topMatchCard}
-          activeOpacity={0.9}
-          onPress={() => onSelectItem(topMatchItem)}>
-          {topMatchItem.imageUrl ? (
-            <Image
-              source={{uri: topMatchItem.imageUrl}}
-              style={styles.topMatchPoster}
-            />
-          ) : (
-            <View style={[styles.topMatchPoster, styles.posterFallback]} />
-          )}
-          <View style={styles.topMatchDetails}>
-            <Text style={styles.topMatchTitle} numberOfLines={2}>
-              {title}
-            </Text>
-            <View style={styles.topMatchBadgesRow}>
-              {topMatchItem.resolution && (
-                <View style={styles.borderBadge}>
-                  <Text style={styles.borderBadgeText}>
-                    {topMatchItem.resolution.toUpperCase() === '2160P'
-                      ? '4K'
-                      : topMatchItem.resolution.toUpperCase()}
-                  </Text>
-                </View>
-              )}
-              {topMatchItem.isDualAudio && (
-                <View style={styles.borderBadge}>
-                  <Text style={styles.borderBadgeText}>DUAL</Text>
-                </View>
-              )}
-            </View>
-            <Text style={styles.topMatchDescription} numberOfLines={3}>
-              Click to view complete details, synopsis, high-quality download
-              links, and cast reviews for {title}.
-            </Text>
-            <View style={styles.topMatchActions}>
-              <TouchableOpacity
-                style={styles.topMatchPlayBtn}
-                activeOpacity={0.8}
-                onPress={() => onSelectItem(topMatchItem)}>
-                <Icon
-                  name="play"
-                  size={16}
-                  color={colors.text}
-                  style={styles.playIcon}
-                />
-                <Text style={styles.playText}>Play</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.topMatchMoreBtn}
-                activeOpacity={0.8}
-                onPress={() => onSelectItem(topMatchItem)}>
-                <Text style={styles.moreText}>More Info</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </TouchableOpacity>
-      </View>
-    );
-  };
-
   const renderResults = () => {
     if (isLoading) {
       return (
-        <View style={styles.skeletonGrid}>
-          {[1, 2, 3, 4, 5, 6].map(idx => (
-            <View key={idx} style={styles.gridCardWrapper}>
-              <Shimmer style={styles.skeletonCardGrid} />
-            </View>
-          ))}
-        </View>
+        <SkeletonProvider
+          accessibilityLabel="Searching catalog"
+          style={styles.resultsContainer}>
+          <View style={styles.resultsHeaderRow}>
+            <SkeletonBone width={80} height={14} borderRadius={4} />
+            <SkeletonBone width={110} height={12} borderRadius={4} />
+          </View>
+          <GridSkeleton count={6} />
+        </SkeletonProvider>
       );
     }
 
@@ -885,11 +844,13 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           <Text style={styles.emptySubtitle}>
             Try searching for other movies, series, actors, or genres.
           </Text>
-          <TouchableOpacity
+          <AppButton
+            title="Explore trending"
+            variant="secondary"
+            size="md"
+            onPress={() => setSearch('')}
             style={styles.exploreBtn}
-            onPress={() => setSearch('')}>
-            <Text style={styles.exploreBtnText}>Explore Trending</Text>
-          </TouchableOpacity>
+          />
         </View>
       );
     }
@@ -899,11 +860,10 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
         <View style={styles.resultsHeaderRow}>
           <Text style={styles.resultsCount}>
             {filteredItems.length}{' '}
-            {filteredItems.length === 1 ? 'Result' : 'Results'}
+            {filteredItems.length === 1 ? 'result' : 'results'}
           </Text>
-          <Text style={styles.sortByText}>Sorted by Relevance</Text>
+          <Text style={styles.sortByText}>Sorted by relevance</Text>
         </View>
-        {renderTopMatch()}
         {gridResults.length > 0 && (
           <FlatList
             data={gridResults}
@@ -924,8 +884,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   };
 
   const isTypingState = search.length > 0 && isLoading;
-  const safeAreaTop =
-    Platform.OS === 'ios' ? 44 : StatusBar.currentHeight || 24;
+  const safeAreaTop = layout.getTopSafeArea();
 
   const HEADER_HEIGHT = safeAreaTop + 56 + 48 + 16;
 
@@ -947,7 +906,10 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           <TouchableOpacity
             onPress={onProfilePress}
             activeOpacity={0.7}
-            style={styles.avatarButton}>
+            hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}
+            style={styles.avatarButton}
+            accessibilityRole="button"
+            accessibilityLabel="Open profile">
             <View style={styles.avatarCircle}>
               {profile?.avatarId ? (
                 <Text style={styles.avatarEmoji}>
@@ -962,16 +924,15 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
 
         {/* Search Bar Container */}
         <View style={styles.searchBarWrapper}>
-          <Animated.View
+          <View
             style={[
               styles.searchBar,
-              {transform: [{scale: searchScale}]},
               isFocused && styles.searchBarFocused,
             ]}>
             <Icon
               name="search-outline"
               size={18}
-              color={colors.secondaryText}
+              color={isFocused ? colors.primary : colors.mutedText}
               style={styles.searchIcon}
             />
             <TextInput
@@ -979,30 +940,38 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               value={search}
               onChangeText={setSearch}
               placeholder="Movie, series, shows..."
-              placeholderTextColor={colors.secondaryText}
+              placeholderTextColor={colors.mutedText}
+              selectionColor={colors.primary}
               onFocus={() => setIsFocused(true)}
               onBlur={() => setIsFocused(false)}
+              accessibilityLabel="Search movies, series, or shows"
             />
             {search.length > 0 ? (
               <TouchableOpacity
                 onPress={() => setSearch('')}
-                style={styles.clearBtn}>
-                <Icon name="close" size={18} color={colors.text} />
+                style={styles.clearBtn}
+                hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search">
+                <Icon name="close-circle" size={18} color={colors.secondaryText} />
               </TouchableOpacity>
             ) : (
               <TouchableOpacity
                 onPress={startVoiceSearch}
                 style={styles.micBtn}
-                activeOpacity={0.7}>
+                hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Voice search">
                 <Icon
                   name="mic-outline"
                   size={18}
-                  color={colors.secondaryText}
+                  color={colors.mutedText}
                   style={styles.micIcon}
                 />
               </TouchableOpacity>
             )}
-          </Animated.View>
+          </View>
         </View>
       </View>
 
@@ -1013,7 +982,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           styles.scrollContainer,
           {
             paddingTop: HEADER_HEIGHT,
-            paddingBottom: 100,
+            paddingBottom: layout.bottomBarClearance,
           },
         ]}
         keyboardShouldPersistTaps="handled"
@@ -1047,7 +1016,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                 ]}
               />
               <View style={styles.voiceMicCircle}>
-                <Icon name="mic" size={32} color="#FFFFFF" />
+                <Icon name="mic" size={32} color={themeColors.textPrimary} />
               </View>
             </View>
 
@@ -1072,8 +1041,15 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
 
             <TouchableOpacity
               style={styles.voiceCloseButton}
-              onPress={cancelVoiceSearch}>
-              <Icon name="close-circle-outline" size={36} color={colors.secondaryText} />
+              onPress={cancelVoiceSearch}
+              hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel voice search">
+              <Icon
+                name="close"
+                size={28}
+                color={colors.secondaryText}
+              />
             </TouchableOpacity>
           </View>
         </View>
@@ -1088,7 +1064,7 @@ const styles = StyleSheet.create({
     backgroundColor: themeColors.background,
   },
   scrollContainer: {
-    paddingBottom: 100, // Bottom navigation padding
+    paddingBottom: layout.bottomBarClearance,
   },
   stickyHeaderBlock: {
     position: 'absolute',
@@ -1110,28 +1086,25 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   headerTitle: {
+    ...typography.tokens.pageTitle,
     color: themeColors.textPrimary,
-    fontSize: 20,
-    fontWeight: '800',
   },
   avatarCircle: {
-    width: 32, // Match App.tsx avatar size
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: themeColors.primary,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: themeColors.accentPrimary,
     justifyContent: 'center',
     alignItems: 'center',
   },
   avatarText: {
     ...typography.tokens.button,
-
     color: themeColors.textPrimary,
-    
   },
   avatarButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1144,33 +1117,26 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   searchBar: {
-    height: 48, // Fixed 48px compact search height
+    height: 48,
     borderRadius: themeRadius.search,
-    backgroundColor: 'rgba(20, 20, 26, 0.92)',
+    backgroundColor: themeColors.bgSurface,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: themeColors.borderSubtle,
   },
   searchBarFocused: {
-    borderColor: colors.primary,
-    shadowColor: colors.primary,
-    shadowOffset: {width: 0, height: 4},
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 4,
+    borderColor: themeColors.accentPrimary,
   },
   searchIcon: {
     marginRight: 10,
   },
   searchInput: {
-    ...typography.tokens.secondary,
-
+    ...typography.getInterFontStyle('500'),
+    fontSize: typography.sizes.sm,
     flex: 1,
-    color: colors.text,
-    
-    fontWeight: '600',
+    color: themeColors.textPrimary,
     padding: 0,
   },
   micIcon: {
@@ -1196,24 +1162,41 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   sectionTitle: {
-    color: colors.text,
-    fontSize: 18, // 18px Bold section titles
-    fontWeight: '900',
-    letterSpacing: 0.2,
+    ...typography.tokens.pageTitle,
+    color: themeColors.textPrimary,
   },
   sectionSubtitle: {
-    ...typography.tokens.secondary,
-
-    color: colors.secondaryText,
-     // 13px Gray subtitle
-    fontWeight: '600',
+    ...typography.tokens.metaMedium,
+    color: themeColors.textMeta,
   },
   clearAllBtn: {
-    ...typography.tokens.secondary,
-    fontWeight: '700',
-
-    color: colors.primary,
-    
+    ...typography.tokens.button,
+    color: themeColors.accentPrimary,
+  },
+  viewAllRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  viewAllChevron: {
+    marginTop: 1,
+  },
+  continuePosterWrap: {
+    position: 'relative',
+    width: 130,
+    height: 195,
+  },
+  continueProgressTrack: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 3,
+    backgroundColor: themeColors.bgSurfaceHover,
+  },
+  continueProgressFill: {
+    height: '100%',
+    backgroundColor: themeColors.accentPrimary,
   },
   recentList: {
     paddingHorizontal: 20,
@@ -1226,7 +1209,7 @@ const styles = StyleSheet.create({
     height: 44,
     justifyContent: 'space-between',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.04)',
+    borderBottomColor: themeColors.borderSubtle,
   },
   recentItemLeft: {
     flexDirection: 'row',
@@ -1252,6 +1235,9 @@ const styles = StyleSheet.create({
   },
   trendingScroll: {
     paddingHorizontal: 20,
+  },
+  trendingCardGap: {
+    marginRight: 12,
   },
   trendingCard: {
     width: 150, // 150px poster width
@@ -1281,30 +1267,26 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: 'rgba(9, 9, 11, 0.85)',
+    backgroundColor: themeColors.bgApp,
     borderWidth: 1.5,
-    borderColor: colors.primary,
+    borderColor: themeColors.accentPrimary,
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 5,
   },
   rankText: {
-    ...typography.tokens.caption,
-    fontWeight: '700',
-
-    color: colors.primary,
-    
+    ...typography.tokens.microBadge,
+    color: themeColors.accentPrimary,
   },
   trendingMeta: {
     padding: 10,
     gap: 4,
   },
   trendingTitle: {
-    ...typography.tokens.caption,
-    fontWeight: '700',
-
-    color: colors.text,
-    
+    ...typography.tokens.cardTitle,
+    fontSize: 12,
+    lineHeight: 16,
+    color: themeColors.textPrimary,
   },
   trendingMetaRow: {
     flexDirection: 'row',
@@ -1312,18 +1294,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   trendingSubtitleText: {
-    ...typography.tokens.label,
-    fontWeight: '600',
-
-    color: colors.secondaryText,
-    
+    ...typography.tokens.microBadge,
+    color: themeColors.textMeta,
   },
   trendingRating: {
-    ...typography.tokens.label,
-    fontWeight: '700',
-
-    color: '#FFC107',
-    
+    ...typography.tokens.microBadge,
+    color: themeColors.statusWarning,
   },
   categoriesSection: {
     marginBottom: 32,
@@ -1348,7 +1324,7 @@ const styles = StyleSheet.create({
   },
   categoryOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    backgroundColor: 'rgba(9, 9, 11, 0.45)',
   },
   categoryText: {
     ...typography.tokens.body,
@@ -1376,11 +1352,10 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   horizontalCardTitle: {
-    ...typography.tokens.caption,
-    fontWeight: '700',
-
-    color: colors.text,
-    
+    ...typography.tokens.cardTitle,
+    fontSize: 12,
+    lineHeight: 16,
+    color: themeColors.textPrimary,
   },
   horizontalCardMetaRow: {
     flexDirection: 'row',
@@ -1388,18 +1363,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   horizontalCardSubText: {
-    ...typography.tokens.label,
-    fontWeight: '600',
-
-    color: colors.secondaryText,
-    
+    ...typography.tokens.microBadge,
+    color: themeColors.textMeta,
   },
   horizontalCardRatingText: {
-    ...typography.tokens.label,
-    fontWeight: '700',
-
-    color: '#FFC107',
-    
+    ...typography.tokens.microBadge,
+    color: themeColors.statusWarning,
   },
   suggestionsContainer: {
     paddingHorizontal: 20,
@@ -1432,8 +1401,8 @@ const styles = StyleSheet.create({
     
   },
   highlightText: {
-    color: colors.primary,
-    fontWeight: '900',
+    ...typography.getInterFontStyle('700'),
+    color: themeColors.accentPrimary,
   },
   suggestionMeta: {
     ...typography.tokens.caption,
@@ -1478,16 +1447,16 @@ const styles = StyleSheet.create({
   },
   topMatchBadge: {
     alignSelf: 'flex-start',
-    backgroundColor: colors.primary,
+    backgroundColor: themeColors.accentPrimaryBg,
+    borderWidth: 1,
+    borderColor: themeColors.accentPrimaryBorder,
     borderRadius: themeRadius.round,
     paddingVertical: 4,
     paddingHorizontal: 10,
   },
   topMatchBadgeText: {
-    color: colors.text,
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 0.5,
+    ...typography.tokens.sectionLabel,
+    color: themeColors.accentPrimary,
   },
   topMatchCard: {
     flexDirection: 'row',
@@ -1508,11 +1477,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   topMatchTitle: {
-    ...typography.tokens.h3,
-
+    ...typography.tokens.pageTitle,
     color: colors.text,
-    
-    lineHeight: 22,
   },
   topMatchBadgesRow: {
     flexDirection: 'row',
@@ -1521,35 +1487,32 @@ const styles = StyleSheet.create({
     marginVertical: 4,
   },
   yellowBadge: {
-    backgroundColor: '#FFC107',
+    backgroundColor: themeColors.statusWarningBg,
+    borderWidth: 1,
+    borderColor: themeColors.statusWarningBorder,
     borderRadius: 4,
     paddingVertical: 2,
     paddingHorizontal: 6,
   },
   yellowBadgeText: {
-    color: '#000000',
-    fontSize: 9,
-    fontWeight: '900',
+    ...typography.tokens.microBadge,
+    color: themeColors.statusWarning,
   },
   borderBadge: {
+    backgroundColor: themeColors.bgSurfaceHover,
     borderWidth: 1,
-    borderColor: colors.secondaryText,
+    borderColor: themeColors.borderSubtle,
     borderRadius: 4,
-    paddingVertical: 1,
+    paddingVertical: 2,
     paddingHorizontal: 6,
   },
   borderBadgeText: {
-    color: colors.secondaryText,
-    fontSize: 9,
-    fontWeight: '800',
+    ...typography.tokens.microBadge,
+    color: themeColors.textMeta,
   },
   topMatchDescription: {
-    ...typography.tokens.caption,
-    fontSize: 11,
-
+    ...typography.tokens.meta,
     color: colors.secondaryText,
-    
-    lineHeight: 15,
     marginBottom: 6,
   },
   topMatchActions: {
@@ -1558,9 +1521,9 @@ const styles = StyleSheet.create({
   },
   topMatchPlayBtn: {
     flex: 1,
-    backgroundColor: colors.primary,
+    backgroundColor: themeColors.accentPrimarySolid,
     borderRadius: themeRadius.compactControl,
-    height: 36,
+    height: 44,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
@@ -1569,32 +1532,26 @@ const styles = StyleSheet.create({
     marginRight: 4,
   },
   playText: {
-    ...typography.tokens.navigation,
-    fontWeight: '700',
-
+    ...typography.tokens.button,
     color: colors.text,
-    
   },
   topMatchMoreBtn: {
     flex: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: themeColors.bgSurfaceHover,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: themeColors.borderSubtle,
     borderRadius: themeRadius.compactControl,
-    height: 36,
+    height: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
   moreText: {
-    ...typography.tokens.navigation,
-    fontWeight: '700',
-
+    ...typography.tokens.button,
     color: colors.text,
-    
   },
   gridListContent: {
     paddingHorizontal: 8,
-    paddingBottom: 40,
+    paddingBottom: layout.bottomBarClearance,
   },
   gridRowWrapper: {
     justifyContent: 'flex-start',
@@ -1606,33 +1563,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     alignItems: 'center',
     maxWidth: '33.33%',
-  },
-  skeletonGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    paddingHorizontal: 8,
-    marginTop: 12,
-  },
-  skeletonCardGrid: {
-    width: '100%',
-    aspectRatio: 2 / 3,
-    borderRadius: 12,
-  },
-  footerLoader: {
-    paddingVertical: themeSpacing.md,
-    justifyContent: 'center',
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 8,
-  },
-  loadingText: {
-    ...typography.tokens.caption,
-    fontSize: 11,
-    fontWeight: '700',
-
-    color: colors.secondaryText,
-    
   },
   emptyStateContainer: {
     alignItems: 'center',
@@ -1657,18 +1587,8 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   exploreBtn: {
-    backgroundColor: colors.primary,
-    borderRadius: themeRadius.control,
-    paddingVertical: 10,
-    paddingHorizontal: 24,
+    minWidth: 160,
     marginTop: 8,
-  },
-  exploreBtnText: {
-    ...typography.tokens.secondary,
-    fontWeight: '700',
-
-    color: colors.text,
-    
   },
   micBtn: {
     padding: 4,
@@ -1677,7 +1597,7 @@ const styles = StyleSheet.create({
   },
   voiceModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(5, 5, 6, 0.95)',
+    backgroundColor: themeColors.overlay,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
@@ -1685,16 +1605,19 @@ const styles = StyleSheet.create({
   voiceModalContent: {
     width: '100%',
     maxWidth: 340,
+    backgroundColor: themeColors.bgSurface,
+    borderRadius: themeRadius.large,
+    borderWidth: 1,
+    borderColor: themeColors.borderSubtle,
+    padding: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 30,
+    gap: 24,
   },
   voiceListeningStatus: {
-    color: '#FFFFFF',
-    fontSize: 24,
-    fontWeight: '800',
+    ...typography.tokens.pageTitle,
+    color: themeColors.textPrimary,
     textAlign: 'center',
-    letterSpacing: 0.5,
   },
   voiceMicContainer: {
     width: 140,
@@ -1708,25 +1631,19 @@ const styles = StyleSheet.create({
     width: 120,
     height: 120,
     borderRadius: 60,
-    backgroundColor: 'rgba(139, 92, 246, 0.3)',
+    backgroundColor: themeColors.accentPrimaryBg,
   },
   voiceMicCircle: {
     width: 80,
     height: 80,
     borderRadius: 40,
-    backgroundColor: colors.primary,
+    backgroundColor: themeColors.accentPrimary,
     justifyContent: 'center',
     alignItems: 'center',
-    elevation: 8,
-    shadowColor: colors.primary,
-    shadowOffset: {width: 0, height: 6},
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
   },
   voiceHelpText: {
-    color: colors.secondaryText,
-    fontSize: 14,
-    fontWeight: '500',
+    ...typography.tokens.meta,
+    color: themeColors.textMeta,
     textAlign: 'center',
   },
   voiceSuggestionsRow: {
@@ -1734,24 +1651,26 @@ const styles = StyleSheet.create({
     gap: 10,
     justifyContent: 'center',
     flexWrap: 'wrap',
-    marginTop: 10,
+    marginTop: 4,
   },
   voiceSuggestionTag: {
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: themeColors.bgSurfaceHover,
     paddingHorizontal: 16,
     paddingVertical: 8,
-    borderRadius: 20,
+    borderRadius: themeRadius.round,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: themeColors.borderSubtle,
   },
   voiceSuggestionTagText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '600',
+    ...typography.tokens.button,
+    color: themeColors.textPrimary,
   },
   voiceCloseButton: {
-    marginTop: 20,
-    padding: 10,
+    marginTop: 8,
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });
 

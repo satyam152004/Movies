@@ -11,6 +11,7 @@ import {
 import {DownloadStatus} from '../../data/models';
 import {colors, radius, typography} from '../../theme';
 import Icon from 'react-native-vector-icons/Ionicons';
+import {formatDisplaySize} from '../../utils/formatDisplayTitle';
 
 interface DownloadTaskWithDetails {
   id: string;
@@ -24,6 +25,7 @@ interface DownloadTaskWithDetails {
   eta: string;
   logs: string[];
   imageUrl?: string;
+  moviePageUrl?: string;
   resolution: string;
 }
 
@@ -36,6 +38,7 @@ interface DownloadCardProps {
   onToggleLogs?: () => void;
   isLogsExpanded?: boolean;
   onPlay?: () => void;
+  onPressMovie?: () => void;
 }
 
 export const DownloadCard: React.FC<DownloadCardProps> = ({
@@ -47,6 +50,7 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
   onToggleLogs,
   isLogsExpanded,
   onPlay,
+  onPressMovie,
 }) => {
   const getStatusLabel = () => {
     switch (task.status) {
@@ -74,10 +78,10 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
       case 'paused':
         return colors.warning;
       case 'failed':
-      case 'cancelled':
         return colors.danger;
+      case 'cancelled':
       case 'pending':
-        return colors.secondary;
+        return colors.textMutedAccessible;
       default:
         return colors.primary;
     }
@@ -85,11 +89,19 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
 
   const statusColor = getStatusColor();
 
+  const isErrorState = task.status === 'failed';
+
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, isErrorState && styles.cardFailed]}>
       <View style={styles.cardMain}>
         {/* Poster image (2:3 aspect ratio) */}
-        <View style={styles.posterWrapper}>
+        <TouchableOpacity
+          style={styles.posterWrapper}
+          onPress={onPressMovie}
+          disabled={!onPressMovie}
+          activeOpacity={0.8}
+          accessibilityRole={onPressMovie ? 'button' : undefined}
+          accessibilityLabel={`Open ${task.movieTitle} details`}>
           {task.imageUrl ? (
             <Image
               source={{uri: task.imageUrl}}
@@ -101,17 +113,25 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
               <Icon name="film-outline" size={24} color={colors.textMuted} />
             </View>
           )}
-        </View>
+        </TouchableOpacity>
 
         {/* Title, Details, Actions */}
         <View style={styles.detailsContainer}>
           <View style={styles.titleRow}>
-            <Text
-              style={styles.movieTitle}
-              numberOfLines={1}
-              ellipsizeMode="tail">
-              {task.movieTitle}
-            </Text>
+            <TouchableOpacity
+              style={styles.titleTouch}
+              onPress={onPressMovie}
+              disabled={!onPressMovie}
+              activeOpacity={0.75}
+              accessibilityRole={onPressMovie ? 'button' : undefined}
+              accessibilityLabel={`Open ${task.movieTitle} details`}>
+              <Text
+                style={styles.movieTitle}
+                numberOfLines={1}
+                ellipsizeMode="tail">
+                {task.movieTitle}
+              </Text>
+            </TouchableOpacity>
             <View style={styles.statusAndMenuRow}>
               <View
                 style={[
@@ -126,7 +146,7 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
           </View>
 
           <Text style={styles.metaText}>
-            {task.resolution} • {task.fileSize}
+            {task.resolution} · {formatDisplaySize(task.fileSize)}
           </Text>
 
           {/* Render state-specific details */}
@@ -136,6 +156,11 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                 <>
                   <Text style={[styles.percentText, {color: colors.primary}]}>
                     {Math.floor(task.progress)}%
+                    {task.downloadSpeed &&
+                    task.downloadSpeed !== '0.0 MB/s' &&
+                    task.downloadSpeed !== '0.0 KB/s'
+                      ? ` · ${task.downloadSpeed}`
+                      : ''}
                   </Text>
                   <View style={styles.progressBarBg}>
                     <View
@@ -148,9 +173,11 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                       ]}
                     />
                   </View>
-                  <Text style={styles.progressText}>
-                    {task.downloadedSize} / {task.fileSize} •{' '}
-                    {task.eta || 'calculating...'}
+                  <Text style={styles.progressText} numberOfLines={1}>
+                    {task.downloadedSize} / {task.fileSize} ·{' '}
+                    {task.eta && task.eta !== '--:--'
+                      ? `${task.eta} left`
+                      : 'calculating...'}
                   </Text>
                 </>
               )}
@@ -179,7 +206,11 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
 
               {task.status === 'pending' && (
                 <>
-                  <Text style={[styles.percentText, {color: colors.secondary}]}>
+                  <Text
+                    style={[
+                      styles.percentText,
+                      {color: colors.textMutedAccessible},
+                    ]}>
                     Queued...
                   </Text>
                   <View style={styles.progressBarBg}>
@@ -188,12 +219,16 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                         styles.progressBarFill,
                         {
                           width: '0%',
-                          backgroundColor: colors.secondary,
+                          backgroundColor: colors.textMutedAccessible,
                         },
                       ]}
                     />
                   </View>
-                  <Text style={styles.progressText}>Preparing download</Text>
+                  <Text style={styles.progressText}>
+                    {task.eta && task.eta !== '--:--'
+                      ? task.eta
+                      : 'Preparing download'}
+                  </Text>
                 </>
               )}
 
@@ -210,15 +245,36 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                 </View>
               )}
 
-              {(task.status === 'failed' || task.status === 'cancelled') && (
+              {task.status === 'failed' && (
                 <View style={styles.completedStatusWrapper}>
-                  <Icon name="alert-circle" size={16} color={colors.danger} />
+                  <Icon
+                    name="alert-circle"
+                    size={16}
+                    color={colors.statusErrorText}
+                  />
                   <Text
                     style={[
                       styles.completedStatusText,
-                      {color: colors.danger},
+                      {color: colors.statusErrorText},
                     ]}>
-                    Download {task.status}
+                    Download failed
+                  </Text>
+                </View>
+              )}
+
+              {task.status === 'cancelled' && (
+                <View style={styles.completedStatusWrapper}>
+                  <Icon
+                    name="close-circle-outline"
+                    size={16}
+                    color={colors.textMutedAccessible}
+                  />
+                  <Text
+                    style={[
+                      styles.completedStatusText,
+                      {color: colors.textMutedAccessible},
+                    ]}>
+                    Download cancelled
                   </Text>
                 </View>
               )}
@@ -232,21 +288,23 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                     onPress={onPause}
                     style={[
                       styles.circleButton,
-                      {borderColor: `${colors.primary}40`},
+                      {borderColor: colors.accentPrimaryBorder},
                     ]}
+                    hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                     accessibilityLabel="Pause download"
                     accessibilityRole="button">
-                    <Icon name="pause" size={16} color={colors.primary} />
+                    <Icon name="pause" size={16} color={colors.accentPrimary} />
                   </TouchableOpacity>
                   <TouchableOpacity
                     onPress={onCancel}
                     style={[
                       styles.circleButton,
-                      {borderColor: `${colors.primary}40`},
+                      {borderColor: colors.borderSubtle},
                     ]}
+                    hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                     accessibilityLabel="Cancel download"
                     accessibilityRole="button">
-                    <Icon name="close" size={16} color={colors.primary} />
+                    <Icon name="close" size={16} color={colors.textMeta} />
                   </TouchableOpacity>
                 </>
               )}
@@ -257,21 +315,23 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                     onPress={onResume}
                     style={[
                       styles.circleButton,
-                      {borderColor: `${colors.warning}40`},
+                      {borderColor: colors.statusWarningBorder},
                     ]}
+                    hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                     accessibilityLabel="Resume download"
                     accessibilityRole="button">
-                    <Icon name="play" size={16} color={colors.warning} />
+                    <Icon name="play" size={16} color={colors.statusWarning} />
                   </TouchableOpacity>
                   <TouchableOpacity
                     onPress={onCancel}
                     style={[
                       styles.circleButton,
-                      {borderColor: `${colors.warning}40`},
+                      {borderColor: colors.borderSubtle},
                     ]}
+                    hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                     accessibilityLabel="Cancel download"
                     accessibilityRole="button">
-                    <Icon name="close" size={16} color={colors.warning} />
+                    <Icon name="close" size={16} color={colors.textMeta} />
                   </TouchableOpacity>
                 </>
               )}
@@ -281,11 +341,16 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                   onPress={onCancel}
                   style={[
                     styles.circleButton,
-                    {borderColor: `${colors.secondary}40`},
+                    {borderColor: colors.borderSubtle},
                   ]}
+                  hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                   accessibilityLabel="Cancel download"
                   accessibilityRole="button">
-                  <Icon name="close" size={16} color={colors.secondary} />
+                  <Icon
+                    name="close"
+                    size={16}
+                    color={colors.textMutedAccessible}
+                  />
                 </TouchableOpacity>
               )}
 
@@ -295,24 +360,26 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                     onPress={onPlay}
                     style={[
                       styles.circleButton,
-                      {borderColor: `${colors.success}40`},
+                      {borderColor: colors.statusSuccessBorder},
                     ]}
+                    hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                     accessibilityLabel="Play download"
                     accessibilityRole="button">
-                    <Icon name="play" size={16} color={colors.success} />
+                    <Icon name="play" size={16} color={colors.statusSuccess} />
                   </TouchableOpacity>
                   <TouchableOpacity
                     onPress={onRemove}
                     style={[
                       styles.circleButton,
-                      {borderColor: `${colors.danger}40`},
+                      {borderColor: colors.statusErrorBorder},
                     ]}
+                    hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                     accessibilityLabel="Delete download"
                     accessibilityRole="button">
                     <Icon
                       name="trash-outline"
                       size={16}
-                      color={colors.danger}
+                      color={colors.statusErrorText}
                     />
                   </TouchableOpacity>
                 </>
@@ -324,24 +391,26 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                     onPress={onResume}
                     style={[
                       styles.circleButton,
-                      {borderColor: `${colors.primary}40`},
+                      {borderColor: colors.accentPrimaryBorder},
                     ]}
+                    hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                     accessibilityLabel="Retry download"
                     accessibilityRole="button">
-                    <Icon name="refresh" size={16} color={colors.primary} />
+                    <Icon name="refresh" size={16} color={colors.accentPrimary} />
                   </TouchableOpacity>
                   <TouchableOpacity
                     onPress={onRemove}
                     style={[
                       styles.circleButton,
-                      {borderColor: `${colors.danger}40`},
+                      {borderColor: colors.statusErrorBorder},
                     ]}
+                    hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
                     accessibilityLabel="Delete download"
                     accessibilityRole="button">
                     <Icon
                       name="trash-outline"
                       size={16}
-                      color={colors.danger}
+                      color={colors.statusErrorText}
                     />
                   </TouchableOpacity>
                 </>
@@ -370,22 +439,29 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#121214',
+    backgroundColor: colors.bgSurface,
     borderRadius: radius.card,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.04)',
+    borderColor: colors.borderSubtle,
     padding: 12,
     position: 'relative',
+  },
+  cardFailed: {
+    backgroundColor: colors.statusErrorBg,
+    borderColor: colors.statusErrorBorder,
   },
   cardMain: {
     flexDirection: 'row',
     gap: 12,
+    minHeight: 114,
   },
   posterWrapper: {
     width: 76,
     height: 114,
     borderRadius: radius.compactControl,
-    backgroundColor: '#101014',
+    backgroundColor: colors.bgSurfaceHover,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
     overflow: 'hidden',
   },
   poster: {
@@ -399,6 +475,7 @@ const styles = StyleSheet.create({
   },
   detailsContainer: {
     flex: 1,
+    minHeight: 114,
     justifyContent: 'space-between',
   },
   titleRow: {
@@ -406,14 +483,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  movieTitle: {
-    ...typography.tokens.bodyMedium,
-
-    color: '#FFFFFF',
-    
-    fontWeight: typography.weights.bold,
+  titleTouch: {
     flex: 1,
     marginRight: 8,
+  },
+  movieTitle: {
+    ...typography.tokens.cardTitle,
+    color: colors.textPrimary,
   },
   statusAndMenuRow: {
     flexDirection: 'row',
@@ -426,19 +502,14 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   statusBadgeText: {
-    ...typography.tokens.label,
-
-    
-    fontWeight: typography.weights.bold,
+    ...typography.tokens.microBadge,
   },
   moreBtn: {
     padding: 4,
   },
   metaText: {
-    ...typography.tokens.caption,
-
-    color: colors.textSecondary,
-    
+    ...typography.tokens.meta,
+    color: colors.textMeta,
     marginTop: 2,
     marginBottom: 4,
   },
@@ -446,21 +517,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 48,
   },
   progressColumn: {
     flex: 1,
     marginRight: 12,
   },
   percentText: {
-    ...typography.tokens.secondary,
-
-    
-    fontWeight: typography.weights.bold,
+    ...typography.tokens.metaMedium,
+    ...typography.getInterFontStyle('700', {tabularNums: true}),
     marginBottom: 4,
   },
   progressBarBg: {
     height: 5,
-    backgroundColor: '#1E1E24',
+    backgroundColor: colors.bgSurfaceHover,
     borderRadius: 2.5,
     overflow: 'hidden',
     marginBottom: 6,
@@ -470,11 +540,8 @@ const styles = StyleSheet.create({
     borderRadius: 2.5,
   },
   progressText: {
-    ...typography.tokens.caption,
-    fontSize: 11,
-
-    
-    color: colors.textMuted,
+    ...typography.tokens.storageStrip,
+    color: colors.textMutedAccessible,
   },
   completedStatusWrapper: {
     flexDirection: 'row',
@@ -483,11 +550,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   completedStatusText: {
-    ...typography.tokens.caption,
-
-    color: colors.success,
-    
-    fontWeight: typography.weights.semibold,
+    ...typography.tokens.metaMedium,
+    color: colors.statusSuccess,
   },
   actionButtons: {
     flexDirection: 'row',
@@ -501,7 +565,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+    backgroundColor: colors.bgSurfaceHover,
   },
   menuOverlay: {
     position: 'absolute',
@@ -509,7 +573,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.bgSurface,
     borderRadius: radius.card,
     justifyContent: 'center',
     paddingHorizontal: 20,
@@ -524,49 +588,40 @@ const styles = StyleSheet.create({
     paddingVertical: 18,
   },
   menuItemText: {
-    ...typography.tokens.secondary,
-
-    color: '#FFFFFF',
-    
-    fontWeight: typography.weights.bold,
+    ...typography.tokens.button,
+    color: colors.textPrimary,
   },
   menuItemClose: {
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 18,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.06)',
+    borderTopColor: colors.borderSubtle,
   },
   menuItemCloseText: {
-    ...typography.tokens.secondary,
-
-    color: colors.textSecondary,
-    
-    fontWeight: typography.weights.bold,
+    ...typography.tokens.button,
+    color: colors.textMeta,
   },
   logsBox: {
     marginTop: 10,
-    backgroundColor: colors.background,
+    backgroundColor: colors.bgApp,
     borderRadius: radius.compactControl,
     padding: 10,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderSubtle,
   },
   logsTitle: {
-    ...typography.tokens.label,
-
-    color: colors.textSecondary,
-    
-    fontWeight: typography.weights.bold,
+    ...typography.tokens.sectionLabel,
+    color: colors.textMutedAccessible,
     marginBottom: 6,
   },
   logsScroll: {
     maxHeight: 90,
   },
   logRow: {
-    fontSize: 9,
-    color: colors.textSecondary,
-    fontFamily: 'monospace',
+    fontSize: 10,
+    color: colors.textMeta,
+    fontFamily: typography.fontFamily.monospace,
     lineHeight: 14,
     marginBottom: 2,
   },

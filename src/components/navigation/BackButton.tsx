@@ -1,42 +1,45 @@
 import React from 'react';
-import {TouchableOpacity, StyleSheet} from 'react-native';
+import {TouchableOpacity, StyleSheet, ViewStyle} from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {movieTheme} from '../movie/theme';
+import {colors, radius} from '../../theme';
 
 interface BackButtonProps {
   onPress: () => void;
   color?: string;
-  style?: any;
+  style?: ViewStyle;
+  accessibilityLabel?: string;
 }
 
 export const BackButton: React.FC<BackButtonProps> = ({
   onPress,
-  color = '#FFFFFF',
+  color = colors.textPrimary,
   style,
+  accessibilityLabel = 'Go back',
 }) => {
   return (
     <TouchableOpacity
       style={[styles.backButton, style]}
       onPress={onPress}
       activeOpacity={0.7}
-      hitSlop={{top: 12, bottom: 12, left: 4, right: 20}}
-      accessibilityLabel="Go Back">
-      <Icon name="chevron-back" size={24} color={color} />
+      hitSlop={{top: 10, bottom: 10, left: 6, right: 16}}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}>
+      <Icon name="chevron-back" size={22} color={color} />
     </TouchableOpacity>
   );
 };
 
 const styles = StyleSheet.create({
   backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    width: 44,
+    height: 44,
+    borderRadius: radius.round,
+    backgroundColor: colors.bgSurface,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    marginLeft: 12, // Standard breathing inset from the left edge (leaving gestural space)
+    borderColor: colors.borderSubtle,
+    marginLeft: 12,
   },
 });
 

@@ -1,12 +1,18 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { CatalogItem } from '../data/models';
+import { CatalogItem, TrailerVideo } from '../data/models';
 import { MovieGroup, MovieRelease } from '../models/movie.types';
-import { TmdbService } from './tmdb.service';
+import {
+  TmdbService,
+  extractLanguageCodes,
+  extractSeasonNumber,
+} from './tmdb.service';
+import { CacheStorage } from './storage/cache.storage';
 import { createCanonicalMovieId, extractYear, groupCatalogItems } from '../utils/movieGrouping';
 import { ScraperService } from './scraper.service';
 
 const RESOLVER_CACHE_PREFIX = 'tmdb_metadata_resolve_';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const MISSING_TRAILER_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours when trailer is missing
 
 export const globalDiscoveryStats = {
   candidatesChecked: 0,
@@ -21,6 +27,7 @@ export const globalDiscoveryStats = {
 };
 
 interface ResolvedMetadata {
+  videoSchemaVersion?: number;
   tmdbId?: number;
   imdbId?: string;
   rating?: number;
@@ -30,6 +37,7 @@ interface ResolvedMetadata {
   collectionName?: string;
   backdropUrl?: string;
   trailerKey?: string;
+  videos?: TrailerVideo[];
   unmatched?: boolean;
 }
 
@@ -75,7 +83,12 @@ export class MovieMetadataResolver {
         if (value) {
           try {
             const cachedParsed = JSON.parse(value);
-            if (cachedParsed && cachedParsed.expiresAt && Date.now() < cachedParsed.expiresAt) {
+            if (
+              cachedParsed &&
+              cachedParsed.expiresAt &&
+              Date.now() < cachedParsed.expiresAt &&
+              cachedParsed.data?.videoSchemaVersion === CacheStorage.VIDEO_SCHEMA_VERSION
+            ) {
               cacheMap.set(key, cachedParsed.data);
             }
           } catch (e) {
@@ -109,8 +122,15 @@ export class MovieMetadataResolver {
 
             let isMatched = false;
             if (match && match.confidence >= 70) {
+              const seasonNumber =
+                match.type === 'tv' ? extractSeasonNumber(group.title) : undefined;
               // Verify Year match if both exist
-              const searchDetails = await tmdb.getTmdbDetails(match.id, match.type, apiKey);
+              const searchDetails = await tmdb.getTmdbDetails(
+                match.id,
+                match.type,
+                apiKey,
+                seasonNumber,
+              );
               if (searchDetails) {
                 const tmdbDate = match.type === 'movie' ? searchDetails.release_date : searchDetails.first_air_date;
                 const tmdbYear = tmdbDate ? tmdbDate.substring(0, 4) : undefined;
@@ -136,7 +156,19 @@ export class MovieMetadataResolver {
                     collectionName = searchDetails.belongs_to_collection.name;
                   }
 
+                  const preferredLanguages = extractLanguageCodes(
+                    group.title,
+                    searchDetails.original_language,
+                  );
+                  const videos = tmdb.normalizeVideos(
+                    searchDetails.videos?.results,
+                    preferredLanguages,
+                    seasonNumber,
+                  );
+                  const trailerKey = videos[0]?.key;
+
                   meta = {
+                    videoSchemaVersion: CacheStorage.VIDEO_SCHEMA_VERSION,
                     tmdbId: match.id,
                     imdbId: searchDetails.imdb_id || undefined,
                     rating: searchDetails.vote_average || undefined,
@@ -145,14 +177,16 @@ export class MovieMetadataResolver {
                     collectionId,
                     collectionName,
                     backdropUrl,
-                    trailerKey: tmdb.extractTrailerKey(searchDetails.videos?.results),
+                    trailerKey,
+                    videos,
                   };
 
-                  // Cache the result
+                  // Cache the result (shorter TTL if trailer is missing)
+                  const ttl = trailerKey ? CACHE_TTL_MS : MISSING_TRAILER_CACHE_TTL_MS;
                   await AsyncStorage.setItem(
                     cacheKey,
                     JSON.stringify({
-                      expiresAt: Date.now() + CACHE_TTL_MS,
+                      expiresAt: Date.now() + ttl,
                       data: meta,
                     })
                   );
@@ -162,11 +196,14 @@ export class MovieMetadataResolver {
 
             if (!isMatched) {
               // Store a negative cache (unmatched) entry so we don't hit the API again
-              meta = { unmatched: true };
+              meta = {
+                videoSchemaVersion: CacheStorage.VIDEO_SCHEMA_VERSION,
+                unmatched: true,
+              };
               await AsyncStorage.setItem(
                 cacheKey,
                 JSON.stringify({
-                  expiresAt: Date.now() + CACHE_TTL_MS,
+                  expiresAt: Date.now() + MISSING_TRAILER_CACHE_TTL_MS,
                   data: meta,
                 })
               );
@@ -186,6 +223,7 @@ export class MovieMetadataResolver {
               collectionName: meta.collectionName,
               backdropUrl: meta.backdropUrl,
               trailerKey: meta.trailerKey,
+              videos: meta.videos,
             };
           }
         } catch (err) {
@@ -329,18 +367,36 @@ export class MovieMetadataResolver {
 
         if (apiKey) {
           try {
-            const details = await tmdb.getTmdbDetails(candidate.id, candidate.release_date ? 'movie' : 'tv', apiKey);
+            const mediaType = candidate.release_date ? 'movie' : 'tv';
+            const seasonNumber =
+              mediaType === 'tv' ? extractSeasonNumber(title) : undefined;
+            const details = await tmdb.getTmdbDetails(
+              candidate.id,
+              mediaType,
+              apiKey,
+              seasonNumber,
+            );
             if (details) {
               const backdropUrl = details.backdrop_path
                 ? `https://image.tmdb.org/t/p/w780${details.backdrop_path}`
                 : undefined;
               const genres = details.genres ? details.genres.map((g: any) => g.name) : [];
-              const trailerKey = tmdb.extractTrailerKey(details.videos?.results);
+              const preferredLanguages = extractLanguageCodes(
+                title,
+                details.original_language,
+              );
+              const videos = tmdb.normalizeVideos(
+                details.videos?.results,
+                preferredLanguages,
+                seasonNumber,
+              );
+              const trailerKey = videos[0]?.key;
               enriched = {
                 ...enriched,
                 genres,
                 backdropUrl,
                 trailerKey,
+                videos,
                 collectionId: details.belongs_to_collection?.id || undefined,
                 collectionName: details.belongs_to_collection?.name || undefined,
               };
@@ -351,10 +407,11 @@ export class MovieMetadataResolver {
         }
 
         try {
+          const ttl = enriched.trailerKey ? CACHE_TTL_MS : MISSING_TRAILER_CACHE_TTL_MS;
           await AsyncStorage.setItem(
             cacheKey,
             JSON.stringify({
-              expiresAt: Date.now() + CACHE_TTL_MS,
+              expiresAt: Date.now() + ttl,
               data: { group: enriched }
             })
           );

@@ -14,6 +14,9 @@ import {
   Image,
   BackHandler,
   Platform,
+  Animated,
+  Easing,
+  Linking,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -32,9 +35,15 @@ import {HiddenWebView} from './src/components/HiddenWebView';
 import {CatalogItem, MovieDetail} from './src/data/models';
 import {ScraperService} from './src/services/scraper.service';
 import {DownloadService} from './src/services/download.service';
+import {
+  DownloadPreparationService,
+  DownloadPrepState,
+} from './src/services/downloadPreparation.service';
+import {DownloadPreparationPill} from './src/components/feedback/DownloadPreparationPill';
+import {MovieDownloads} from './src/components/movie/MovieDownloads';
 import {UrlDiscoveryService} from './src/services/urlDiscovery.service';
 import {TmdbService} from './src/services/tmdb.service';
-import {colors, radius, spacing, zIndex} from './src/theme';
+import {colors, radius, spacing, zIndex, layout} from './src/theme';
 import {MovieCard} from './src/components/cards/MovieCard';
 import {EmptyState} from './src/components/feedback/EmptyState';
 import {typography} from './src/theme';
@@ -70,64 +79,232 @@ function App(): React.JSX.Element {
   // Ref to allow child screens (like MovieDetailsScreen) to intercept Back press
   const childBackHandlerRef = useRef<(() => boolean) | null>(null);
   const homeScrollToTopRef = useRef<(() => void) | null>(null);
+  const detailRequestIdRef = useRef<number>(0);
+  const screenRef = useRef<ActiveScreen>('main');
+  screenRef.current = screen;
+  const activeTabRef = useRef<ActiveTab>('home');
+  activeTabRef.current = activeTab;
+  const selectedMovieRef = useRef<MovieDetail | null>(null);
+  selectedMovieRef.current = selectedMovie;
+  const collectionParamsRef = useRef<{
+    title: string;
+    items: CatalogItem[];
+    type: string;
+  } | null>(null);
+  collectionParamsRef.current = collectionParams;
+
+  // Smooth native-driver enter/exit transitions for MovieDetails & Collection overlays
+  const detailEnterOpacity = useRef(new Animated.Value(1)).current;
+  const detailEnterTranslateY = useRef(new Animated.Value(0)).current;
+  const [closingMovie, setClosingMovie] = useState<MovieDetail | null>(null);
+  const closingOpacity = useRef(new Animated.Value(0)).current;
+  const closingTranslateY = useRef(new Animated.Value(0)).current;
+
+  const collectionEnterOpacity = useRef(new Animated.Value(1)).current;
+  const collectionEnterTranslateY = useRef(new Animated.Value(0)).current;
+  const [closingCollection, setClosingCollection] = useState<{
+    title: string;
+    items: CatalogItem[];
+    type: string;
+  } | null>(null);
+  const closingCollectionOpacity = useRef(new Animated.Value(0)).current;
+  const closingCollectionTranslateY = useRef(new Animated.Value(0)).current;
+
+  const isSameNavigationEntry = (
+    a?: NavigationEntry | null,
+    b?: NavigationEntry | null,
+  ) => {
+    if (!a || !b) {
+      return false;
+    }
+    return (
+      a.activeTab === b.activeTab &&
+      a.screen === b.screen &&
+      a.selectedMovie?.url === b.selectedMovie?.url &&
+      a.collectionParams?.title === b.collectionParams?.title
+    );
+  };
 
   const navigateTo = (nextState: Partial<NavigationEntry>) => {
-    // Current state to be pushed to history
+    const curTab = activeTabRef.current;
+    const curScreen = screenRef.current;
+    const curMovie = selectedMovieRef.current;
+    const curCollection = collectionParamsRef.current;
+
     const currentState: NavigationEntry = {
-      activeTab,
-      screen,
-      selectedMovie: selectedMovie ? { ...selectedMovie } : null,
-      collectionParams: collectionParams ? { ...collectionParams } : null,
+      activeTab: curTab,
+      screen: curScreen,
+      selectedMovie: curMovie ? {...curMovie} : null,
+      collectionParams: curCollection ? {...curCollection} : null,
     };
+
+    // Clear any lingering exit transition when opening a new screen
+    setClosingMovie(null);
+    setClosingCollection(null);
 
     // Determine if this is tab switching or tab tapping
     if (nextState.activeTab !== undefined) {
-      if (nextState.activeTab !== activeTab) {
+      if (nextState.activeTab !== curTab) {
         // Tab changed: clear history
-        setHistory([]);
         historyRef.current = [];
+        setHistory([]);
       } else if (nextState.screen === 'main') {
         // Active tab tapped again: pop to root
-        setHistory([]);
         historyRef.current = [];
+        setHistory([]);
       }
+    } else if (
+      curScreen === 'detail' &&
+      nextState.screen === 'detail' &&
+      nextState.selectedMovie?.url &&
+      curMovie?.url === nextState.selectedMovie.url
+    ) {
+      // Refreshing/retrying the same movie detail screen: update in place without pushing duplicate history
     } else {
-      // Push current state to history before changing screens
       const lastEntry = historyRef.current[historyRef.current.length - 1];
-      const targetTab = nextState.activeTab ?? activeTab;
-      const targetScreen = nextState.screen ?? screen;
-      const targetMovieUrl = nextState.selectedMovie !== undefined ? nextState.selectedMovie?.url : selectedMovie?.url;
-      const targetCollectionTitle = nextState.collectionParams !== undefined ? nextState.collectionParams?.title : collectionParams?.title;
-
-      const isDuplicate = lastEntry &&
-        lastEntry.activeTab === targetTab &&
-        lastEntry.screen === targetScreen &&
-        lastEntry.selectedMovie?.url === targetMovieUrl &&
-        lastEntry.collectionParams?.title === targetCollectionTitle;
-
-      if (!isDuplicate) {
-        setHistory(prev => {
-          const updated = [...prev, currentState];
-          historyRef.current = updated;
-          return updated;
-        });
+      if (!isSameNavigationEntry(lastEntry, currentState)) {
+        const updated = [...historyRef.current, currentState];
+        historyRef.current = updated;
+        setHistory(updated);
       }
     }
 
     // Apply the navigation target states
+    const targetScreen = nextState.screen ?? curScreen;
+    const isOpeningDetail =
+      targetScreen === 'detail' &&
+      (curScreen !== 'detail' ||
+        nextState.selectedMovie?.url !== curMovie?.url);
+    const isOpeningCollection =
+      targetScreen === 'collection' &&
+      (curScreen !== 'collection' ||
+        nextState.collectionParams?.title !== curCollection?.title);
+
     if (nextState.activeTab !== undefined) {
+      activeTabRef.current = nextState.activeTab;
       setActiveTab(nextState.activeTab);
     }
     if (nextState.screen !== undefined) {
+      screenRef.current = nextState.screen;
       setScreen(nextState.screen);
     }
     if (nextState.selectedMovie !== undefined) {
+      selectedMovieRef.current = nextState.selectedMovie;
       setSelectedMovie(nextState.selectedMovie);
     }
     if (nextState.collectionParams !== undefined) {
+      collectionParamsRef.current = nextState.collectionParams;
       setCollectionParams(nextState.collectionParams);
     }
+
+    if (isOpeningDetail) {
+      detailEnterOpacity.setValue(0);
+      detailEnterTranslateY.setValue(24);
+      Animated.parallel([
+        Animated.timing(detailEnterOpacity, {
+          toValue: 1,
+          duration: 180,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(detailEnterTranslateY, {
+          toValue: 0,
+          duration: 210,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }
+
+    if (isOpeningCollection) {
+      collectionEnterOpacity.setValue(0);
+      collectionEnterTranslateY.setValue(20);
+      Animated.parallel([
+        Animated.timing(collectionEnterOpacity, {
+          toValue: 1,
+          duration: 180,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(collectionEnterTranslateY, {
+          toValue: 0,
+          duration: 210,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }
   };
+
+  const triggerCollectionExitAnimation = useCallback(
+    (
+      collectionSnapshot: {
+        title: string;
+        items: CatalogItem[];
+        type: string;
+      } | null,
+    ) => {
+      if (!collectionSnapshot) {
+        return;
+      }
+      setClosingCollection(collectionSnapshot);
+      closingCollectionOpacity.setValue(1);
+      closingCollectionTranslateY.setValue(0);
+      Animated.parallel([
+        Animated.timing(closingCollectionOpacity, {
+          toValue: 0,
+          duration: 170,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(closingCollectionTranslateY, {
+          toValue: 24,
+          duration: 170,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start(({finished}) => {
+        if (finished) {
+          setClosingCollection(prev =>
+            prev?.title === collectionSnapshot.title ? null : prev,
+          );
+        }
+      });
+    },
+    [closingCollectionOpacity, closingCollectionTranslateY],
+  );
+
+  const triggerDetailExitAnimation = useCallback(
+    (movieSnapshot: MovieDetail | null) => {
+      if (!movieSnapshot) {
+        return;
+      }
+      setClosingMovie(movieSnapshot);
+      closingOpacity.setValue(1);
+      closingTranslateY.setValue(0);
+      Animated.parallel([
+        Animated.timing(closingOpacity, {
+          toValue: 0,
+          duration: 170,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(closingTranslateY, {
+          toValue: 28,
+          duration: 170,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start(({finished}) => {
+        if (finished) {
+          setClosingMovie(prev =>
+            prev?.url === movieSnapshot.url ? null : prev,
+          );
+        }
+      });
+    },
+    [closingOpacity, closingTranslateY],
+  );
 
   const goBack = useCallback(() => {
     // 1. Check if child screen intercepts back press (modals, sheet, etc.)
@@ -135,39 +312,78 @@ function App(): React.JSX.Element {
       return true;
     }
 
-    // 2. Check if history stack has entries
-    if (historyRef.current.length > 0) {
-      setHistory(prev => {
-        const updated = [...prev];
-        const prevState = updated.pop();
-        historyRef.current = updated;
+    const wasDetail = screenRef.current === 'detail';
+    const departingMovie = wasDetail ? selectedMovieRef.current : null;
+    const wasCollection = screenRef.current === 'collection';
+    const departingCollection = wasCollection
+      ? collectionParamsRef.current
+      : null;
 
-        if (prevState) {
-          setActiveTab(prevState.activeTab);
-          setScreen(prevState.screen);
-          setSelectedMovie(prevState.selectedMovie);
-          setCollectionParams(prevState.collectionParams);
+    // Invalidate any in-flight detail fetch so it cannot resurrect or overwrite state after backing out
+    if (wasDetail) {
+      detailRequestIdRef.current += 1;
+      setIsDetailLoading(false);
+    }
+
+    // 2. Pop history stack synchronously (avoid nested setState inside another setState updater)
+    if (historyRef.current.length > 0) {
+      const updated = historyRef.current.slice(0, -1);
+      const prevState = historyRef.current[historyRef.current.length - 1];
+      historyRef.current = updated;
+      setHistory(updated);
+
+      if (prevState) {
+        activeTabRef.current = prevState.activeTab;
+        screenRef.current = prevState.screen;
+        selectedMovieRef.current = prevState.selectedMovie;
+        collectionParamsRef.current = prevState.collectionParams;
+        setActiveTab(prevState.activeTab);
+        setScreen(prevState.screen);
+        setSelectedMovie(prevState.selectedMovie);
+        setCollectionParams(prevState.collectionParams);
+
+        if (wasDetail && prevState.screen !== 'detail') {
+          triggerDetailExitAnimation(departingMovie);
+        } else if (wasCollection && prevState.screen !== 'collection') {
+          triggerCollectionExitAnimation(departingCollection);
         }
-        return updated;
-      });
+      }
       return true;
     }
 
     // 3. Fallback: if not on root home screen, go back to home tab root
-    if (activeTab !== 'home' || screen !== 'main') {
+    if (activeTabRef.current !== 'home' || screenRef.current !== 'main') {
+      activeTabRef.current = 'home';
+      screenRef.current = 'main';
+      selectedMovieRef.current = null;
+      collectionParamsRef.current = null;
+      historyRef.current = [];
       setActiveTab('home');
       setScreen('main');
+      setSelectedMovie(null);
+      setCollectionParams(null);
       setHistory([]);
-      historyRef.current = [];
+      if (wasDetail) {
+        triggerDetailExitAnimation(departingMovie);
+      } else if (wasCollection) {
+        triggerCollectionExitAnimation(departingCollection);
+      }
       return true;
     }
 
     // 4. Let app exit
     return false;
-  }, [activeTab, screen]);
+  }, [triggerDetailExitAnimation, triggerCollectionExitAnimation]);
 
   const [isConsoleVisible, setIsConsoleVisible] = useState(false);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
+  const [prepState, setPrepState] = useState<DownloadPrepState>(() =>
+    DownloadPreparationService.getInstance().getState(),
+  );
+
+  useEffect(() => {
+    return DownloadPreparationService.getInstance().subscribe(setPrepState);
+  }, []);
   const [watchlist, setWatchlist] = useState<CatalogItem[]>([]);
   const [videoQuality, setVideoQuality] = useState<'high' | 'medium' | 'low'>(
     'high',
@@ -286,6 +502,9 @@ function App(): React.JSX.Element {
   }, [goBack]);
 
   const handleSelectItem = async (item: CatalogItem) => {
+    detailRequestIdRef.current += 1;
+    const requestId = detailRequestIdRef.current;
+
     scraper.log(
       `Selected item: "${item.title}". Fetching details in background...`,
       'info',
@@ -314,6 +533,9 @@ function App(): React.JSX.Element {
     setIsDetailLoading(true);
     try {
       const detail = await scraper.scrapeMovieDetail(item.url);
+      if (requestId !== detailRequestIdRef.current || screenRef.current !== 'detail') {
+        return;
+      }
       if (!detail.imageUrl && item.imageUrl) {
         detail.imageUrl = item.imageUrl;
       }
@@ -323,6 +545,9 @@ function App(): React.JSX.Element {
       let finalDetail = detail;
       try {
         finalDetail = await TmdbService.getInstance().enrichMovie(detail);
+        if (requestId !== detailRequestIdRef.current || screenRef.current !== 'detail') {
+          return;
+        }
         if (!finalDetail.imageUrl && item.imageUrl) {
           finalDetail.imageUrl = item.imageUrl;
         }
@@ -331,18 +556,29 @@ function App(): React.JSX.Element {
       }
       finalDetail.enrichmentPending = false;
 
+      if (requestId !== detailRequestIdRef.current || screenRef.current !== 'detail') {
+        return;
+      }
+      selectedMovieRef.current = finalDetail;
       setSelectedMovie(finalDetail);
     } catch (err: any) {
+      if (requestId !== detailRequestIdRef.current || screenRef.current !== 'detail') {
+        return;
+      }
       scraper.log(
         `Failed to fetch details for: ${item.title}. Error: ${err.message}`,
         'error',
       );
-      setSelectedMovie({
+      const errMovie = {
         ...partialMovie,
         loadError: err.message || 'Failed to load details. Check internet connection.',
-      } as MovieDetail);
+      } as MovieDetail;
+      selectedMovieRef.current = errMovie;
+      setSelectedMovie(errMovie);
     } finally {
-      setIsDetailLoading(false);
+      if (requestId === detailRequestIdRef.current) {
+        setIsDetailLoading(false);
+      }
     }
   };
 
@@ -419,6 +655,9 @@ function App(): React.JSX.Element {
           <DownloadManagerScreen
             onBack={goBack}
             onSelectItem={handleSelectItem}
+            onBrowsePress={() =>
+              navigateTo({screen: 'main', activeTab: 'home'})
+            }
           />
         );
       case 'watchlist':
@@ -431,8 +670,7 @@ function App(): React.JSX.Element {
   };
 
   const renderWatchlistScreen = () => {
-    const safeAreaTop =
-      Platform.OS === 'ios' ? 44 : (StatusBar.currentHeight || 24) + 4;
+    const safeAreaTop = layout.getTopSafeArea();
     return (
       <View style={styles.tabContainer}>
         <View
@@ -442,17 +680,26 @@ function App(): React.JSX.Element {
           ]}>
           <Text style={styles.screenTitle}>My Watchlist</Text>
           <View style={styles.countBadge}>
-            <Text style={styles.countText}>{watchlist.length} ITEMS</Text>
+            <Text style={styles.countText}>
+              {watchlist.length} {watchlist.length === 1 ? 'item' : 'items'}
+            </Text>
           </View>
         </View>
 
         {watchlist.length === 0 ? (
           <EmptyState
             icon={
-              <Icon name="heart-outline" size={54} color={colors.primary} />
+              <Icon
+                name="bookmark-outline"
+                size={28}
+                color={colors.accentPrimary}
+              />
             }
             title="Your watchlist is empty"
             description="Save movies and shows you want to watch later."
+            actionTitle="Browse movies"
+            actionVariant="secondary"
+            onAction={() => navigateTo({screen: 'main', activeTab: 'home'})}
           />
         ) : (
           <FlatList
@@ -482,72 +729,146 @@ function App(): React.JSX.Element {
     return <ProfileScreen onSwitchTab={setActiveTab} />;
   };
 
+  const handleStartDownloadGlobal = useCallback(
+    async (
+      title: string,
+      size: string,
+      url: string,
+      imageUrl?: string,
+      moviePageUrl?: string,
+      resolution?: string,
+    ) => {
+      try {
+        const service = DownloadService.getInstance();
+        await service.startDownload(
+          title,
+          size,
+          url,
+          imageUrl,
+          moviePageUrl,
+          {resolution},
+        );
+        const startOutcome = service.getLastStartOutcome();
+
+        if (screenRef.current === 'detail') {
+          const detailSnapshot: NavigationEntry = {
+            activeTab: activeTabRef.current,
+            screen: screenRef.current,
+            selectedMovie: selectedMovieRef.current
+              ? {...selectedMovieRef.current}
+              : null,
+            collectionParams: collectionParamsRef.current
+              ? {...collectionParamsRef.current}
+              : null,
+          };
+          const updated = [...historyRef.current, detailSnapshot];
+          historyRef.current = updated;
+          setHistory(updated);
+        }
+        activeTabRef.current = 'downloads';
+        screenRef.current = 'main';
+        setActiveTab('downloads');
+        setScreen('main');
+
+        if (startOutcome?.outcome === 'already_active') {
+          const statusTitle =
+            startOutcome.existingStatus === 'pending'
+              ? 'Already in queue'
+              : startOutcome.existingStatus === 'paused'
+              ? 'Download paused'
+              : 'Already downloading';
+          const qualityNote = resolution
+            ? ` (${resolution} resolved to the same source URL)`
+            : '';
+          Alert.alert(
+            statusTitle,
+            `This movie is already in your Downloads list${qualityNote}.`,
+          );
+        } else if (startOutcome?.outcome === 'already_completed') {
+          Alert.alert(
+            'Already downloaded',
+            'This file is already downloaded and saved in your offline library.',
+          );
+        }
+      } catch (err: any) {
+        Alert.alert(
+          'Download Error',
+          `Failed to enqueue download: ${err.message}`,
+        );
+      }
+    },
+    [],
+  );
+
   const renderDetailOverlay = () => {
-    if (screen !== 'detail' || !selectedMovie) {
+    const activeMovie =
+      screen === 'detail' && selectedMovie ? selectedMovie : null;
+    const displayMovie = activeMovie || closingMovie;
+    if (!displayMovie) {
       return null;
     }
+
+    const isExiting = !activeMovie && Boolean(closingMovie);
     const isAlreadyWatchlist = watchlist.some(
-      w => w.url === selectedMovie.url,
+      w => w.url === displayMovie.url,
     );
     const catalogItemRepresentation: CatalogItem = {
-      title: selectedMovie.title,
-      url: selectedMovie.url,
-      imageUrl: selectedMovie.imageUrl || '',
+      title: displayMovie.title,
+      url: displayMovie.url,
+      imageUrl: displayMovie.imageUrl || '',
     };
 
+    const animStyle = isExiting
+      ? {
+          opacity: closingOpacity,
+          transform: [{translateY: closingTranslateY}],
+        }
+      : {
+          opacity: detailEnterOpacity,
+          transform: [{translateY: detailEnterTranslateY}],
+        };
+
     return (
-      <View style={[styles.overlayScreen, styles.detailOverlayZ]}>
+      <Animated.View
+        pointerEvents={isExiting ? 'none' : 'auto'}
+        style={[styles.overlayScreen, styles.detailOverlayZ, animStyle]}>
         <MovieDetailScreen
-          key={selectedMovie.url}
-          movie={selectedMovie}
+          key={displayMovie.url}
+          movie={displayMovie}
           onBack={goBack}
           onSelectItem={handleSelectItem}
           onRetryLoad={() => {
-            if (selectedMovie) {
+            if (displayMovie) {
               handleSelectItem({
-                title: selectedMovie.title,
-                url: selectedMovie.url,
-                imageUrl: selectedMovie.imageUrl || '',
+                title: displayMovie.title,
+                url: displayMovie.url,
+                imageUrl: displayMovie.imageUrl || '',
               });
             }
           }}
           childBackHandlerRef={childBackHandlerRef}
-          onStartDownload={async (title, size, url) => {
-            try {
-              await DownloadService.getInstance().startDownload(
-                title,
-                size,
-                url,
-                selectedMovie.imageUrl,
-              );
-              // Push the active detail screen onto history before opening Downloads so Back returns to details first
-              const detailSnapshot: NavigationEntry = {
-                activeTab,
-                screen,
-                selectedMovie: selectedMovie ? {...selectedMovie} : null,
-                collectionParams: collectionParams
-                  ? {...collectionParams}
-                  : null,
-              };
-              setHistory(prev => {
-                const updated = [...prev, detailSnapshot];
-                historyRef.current = updated;
-                return updated;
-              });
-              setActiveTab('downloads');
-              setScreen('main');
-            } catch (err: any) {
-              Alert.alert(
-                'Download Error',
-                `Failed to enqueue download: ${err.message}`,
-              );
-            }
-          }}
+          onStartDownload={(
+            title,
+            size,
+            url,
+            imageUrl,
+            moviePageUrl,
+            resolution,
+          ) =>
+            handleStartDownloadGlobal(
+              title,
+              size,
+              url,
+              imageUrl || displayMovie.imageUrl,
+              moviePageUrl || displayMovie.url,
+              resolution,
+            )
+          }
           isWatchlisted={isAlreadyWatchlist}
           onToggleWatchlist={() =>
             handleToggleWatchlist(catalogItemRepresentation)
           }
-          isLoading={isDetailLoading}
+          isLoading={isExiting ? false : isDetailLoading}
           activeTab={activeTab}
           onNavigateTab={tab => {
             navigateTo({
@@ -556,46 +877,62 @@ function App(): React.JSX.Element {
             });
           }}
         />
-      </View>
+      </Animated.View>
     );
   };
 
   const renderCollectionOverlay = () => {
-    if (
-      !collectionParams ||
-      (screen !== 'collection' &&
-        !(
-          screen === 'detail' &&
-          history.some(entry => entry.screen === 'collection')
-        ))
-    ) {
+    const isActiveCollection =
+      Boolean(collectionParams) &&
+      (screen === 'collection' ||
+        (screen === 'detail' &&
+          history.some(entry => entry.screen === 'collection')));
+    const displayCollection = isActiveCollection
+      ? collectionParams
+      : closingCollection;
+
+    if (!displayCollection) {
       return null;
     }
 
+    const isExiting = !isActiveCollection && Boolean(closingCollection);
+
     const handleLoadMoreCollection = () => {
-      if (collectionParams.type === 'latest') {
+      if (displayCollection.type === 'latest') {
         loadMoreCatalogHook();
       }
     };
 
     const collectionItems =
-      collectionParams.type === 'latest'
+      displayCollection.type === 'latest'
         ? catalogItems
-        : collectionParams.items;
+        : displayCollection.items;
+
+    const animStyle = isExiting
+      ? {
+          opacity: closingCollectionOpacity,
+          transform: [{translateY: closingCollectionTranslateY}],
+        }
+      : {
+          opacity: collectionEnterOpacity,
+          transform: [{translateY: collectionEnterTranslateY}],
+        };
 
     return (
-      <View
-        style={[styles.overlayScreen, styles.collectionOverlayZ]}
-        pointerEvents={screen === 'collection' ? 'auto' : 'none'}>
+      <Animated.View
+        style={[styles.overlayScreen, styles.collectionOverlayZ, animStyle]}
+        pointerEvents={
+          !isExiting && screen === 'collection' ? 'auto' : 'none'
+        }>
         <CollectionScreen
-          title={collectionParams.title}
+          title={displayCollection.title}
           items={collectionItems}
           onSelectItem={handleSelectItem}
           onBack={goBack}
           onLoadMore={handleLoadMoreCollection}
           isLoadingMore={catalogStatus === 'loading' && catalogPage > 1}
         />
-      </View>
+      </Animated.View>
     );
   };
 
@@ -644,12 +981,122 @@ function App(): React.JSX.Element {
       {/* Primary Content Render */}
       <View style={styles.screenWrapper}>{renderContent()}</View>
 
+      {/* Floating Background Download Preparation Pill */}
+      <DownloadPreparationPill
+        prepState={prepState}
+        onPress={() => {
+          DownloadPreparationService.getInstance().expandSheet();
+        }}
+        onCancel={() => {
+          DownloadPreparationService.getInstance().cancelPreparation();
+        }}
+      />
+
+      {/* Global Preparation Modal when user expanded pill away from the movie's detail screen */}
+      {prepState.isSheetVisible &&
+        prepState.movie &&
+        (screen !== 'detail' || selectedMovie?.url !== prepState.movie.url) && (
+          <MovieDownloads
+            visible={true}
+            onClose={() => {
+              DownloadPreparationService.getInstance().minimizeToBackground();
+            }}
+            movie={{
+              title: prepState.movie.title,
+              url: prepState.movie.url,
+              imageUrl: prepState.movie.imageUrl,
+              stars: [],
+              genres: [],
+              categories: [],
+              screenshots: [],
+              downloadLinks: prepState.link ? [prepState.link] : [],
+            }}
+            isAnyResolving={prepState.isPreparing}
+            resolvingUrl={prepState.resolvingUrl}
+            resolvingMirrorUrl={prepState.resolvingMirrorUrl}
+            resolvingFinalUrl={prepState.resolvingFinalUrl}
+            resolvingServerUrl={prepState.resolvingServerUrl}
+            handleLinkPress={link => {
+              if (prepState.movie) {
+                DownloadPreparationService.getInstance().startPreparation(
+                  prepState.movie,
+                  link,
+                  handleStartDownloadGlobal,
+                );
+              }
+            }}
+            error={prepState.error}
+            onRetry={() => {
+              if (prepState.movie && prepState.link) {
+                DownloadPreparationService.getInstance().startPreparation(
+                  prepState.movie,
+                  prepState.link,
+                  handleStartDownloadGlobal,
+                );
+              }
+            }}
+            onCancelResolution={() => {
+              DownloadPreparationService.getInstance().cancelPreparation();
+            }}
+            onMinimizeToBackground={() => {
+              DownloadPreparationService.getInstance().minimizeToBackground();
+            }}
+            onOpenBrowser={
+              prepState.blockedBrowserUrl
+                ? () => {
+                    const targetUrl = prepState.blockedBrowserUrl!;
+                    DownloadPreparationService.getInstance().clearError();
+                    DownloadPreparationService.getInstance().minimizeToBackground();
+                    Linking.openURL(targetUrl).catch(() => {});
+                  }
+                : undefined
+            }
+            onClearError={() => {
+              DownloadPreparationService.getInstance().clearError();
+            }}
+            resolutionStatusText={prepState.statusText}
+            countdownSeconds={prepState.countdownSeconds}
+            totalCountdownSeconds={prepState.totalCountdownSeconds}
+          />
+        )}
+
       {/* Always Visible Bottom Tab Navigation */}
       <View style={styles.bottomTabBar}>
         {(
           ['home', 'search', 'downloads', 'watchlist', 'profile'] as ActiveTab[]
         ).map(tab => {
           const isActive = activeTab === tab;
+          const tabLabel =
+            tab === 'home'
+              ? 'Home'
+              : tab === 'search'
+              ? 'Search'
+              : tab === 'downloads'
+              ? 'Downloads'
+              : tab === 'watchlist'
+              ? 'Watchlist'
+              : 'Profile';
+          const iconName =
+            tab === 'home'
+              ? isActive
+                ? 'home'
+                : 'home-outline'
+              : tab === 'search'
+              ? isActive
+                ? 'search'
+                : 'search-outline'
+              : tab === 'downloads'
+              ? isActive
+                ? 'arrow-down-circle'
+                : 'arrow-down-circle-outline'
+              : tab === 'watchlist'
+              ? isActive
+                ? 'bookmark'
+                : 'bookmark-outline'
+              : isActive
+              ? 'person'
+              : 'person-outline';
+
           return (
             <TouchableOpacity
               key={tab}
@@ -664,38 +1111,25 @@ function App(): React.JSX.Element {
                   activeTab: tab,
                 });
               }}
-              activeOpacity={0.85}>
-              <View
+              activeOpacity={0.8}
+              accessibilityRole="tab"
+              accessibilityState={{selected: isActive}}
+              accessibilityLabel={tabLabel}>
+              <Icon
+                name={iconName}
+                size={21}
+                color={
+                  isActive ? colors.accentPrimary : colors.textMutedAccessible
+                }
+              />
+              <Text
                 style={[
-                  styles.iconContainer,
-                  isActive && styles.iconContainerActive,
-                ]}>
-                <Icon
-                  name={
-                    tab === 'home'
-                      ? isActive
-                        ? 'home'
-                        : 'home-outline'
-                      : tab === 'search'
-                      ? isActive
-                        ? 'search'
-                        : 'search-outline'
-                      : tab === 'downloads'
-                      ? isActive
-                        ? 'arrow-down'
-                        : 'arrow-down-outline'
-                      : tab === 'watchlist'
-                      ? isActive
-                        ? 'bookmark'
-                        : 'bookmark-outline'
-                      : isActive
-                      ? 'person'
-                      : 'person-outline'
-                  }
-                  size={22}
-                  color={isActive ? colors.white : 'rgba(255, 255, 255, 0.6)'}
-                />
-              </View>
+                  styles.tabLabel,
+                  isActive ? styles.tabLabelActive : styles.tabLabelInactive,
+                ]}
+                numberOfLines={1}>
+                {tabLabel}
+              </Text>
             </TouchableOpacity>
           );
         })}
@@ -723,13 +1157,11 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   splashLogo: {
-    ...typography.tokens.display,
-    fontSize: 36, // Keep visual 36px splash logo
-
+    ...typography.getInterFontStyle('700'),
+    fontSize: 32,
+    lineHeight: 38,
     color: colors.textPrimary,
-    
-    fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: -0.3,
   },
   splashIcon: {
     width: 120,
@@ -737,11 +1169,8 @@ const styles = StyleSheet.create({
     borderRadius: 60,
   },
   splashSubtitle: {
-    ...typography.tokens.bodyMedium,
-
-    color: colors.textSecondary,
-    
-    fontWeight: '500',
+    ...typography.tokens.cardTitle,
+    color: colors.textMeta,
     marginBottom: 40,
   },
   splashLoader: {
@@ -750,48 +1179,37 @@ const styles = StyleSheet.create({
   },
   splashLoadingText: {
     ...typography.tokens.button,
-
-    color: colors.textSecondary,
-    
-    fontWeight: '600',
+    color: colors.textMeta,
     textAlign: 'center',
   },
   topNav: {
     height: 56,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.bgSurface,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.borderSubtle,
   },
   navTitle: {
-    ...typography.tokens.h3,
-    fontSize: 20, // Keep 20px header
-
+    ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    
-    fontWeight: '900',
-    letterSpacing: 0.5,
   },
   primaryText: {
-    color: colors.primary,
+    color: colors.accentPrimary,
   },
   consoleBtn: {
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: radius.sm,
-    backgroundColor: 'rgba(144, 97, 249, 0.1)',
+    backgroundColor: colors.accentPrimaryBg,
     borderWidth: 1,
-    borderColor: 'rgba(144, 97, 249, 0.2)',
+    borderColor: colors.accentPrimaryBorder,
   },
   consoleBtnText: {
-    ...typography.tokens.label,
-
-    color: colors.primary,
-    
-    fontWeight: '900',
+    ...typography.tokens.microBadge,
+    color: colors.accentPrimary,
   },
   screenWrapper: {
     flex: 1,
@@ -802,9 +1220,11 @@ const styles = StyleSheet.create({
   },
   collectionOverlayZ: {
     zIndex: 10,
+    elevation: 10,
   },
   detailOverlayZ: {
     zIndex: 20,
+    elevation: 20,
   },
   flexOne: {
     flex: 1,
@@ -818,209 +1238,44 @@ const styles = StyleSheet.create({
   },
   screenHeader: {
     height: 56,
-    backgroundColor: colors.background,
+    backgroundColor: colors.bgApp,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.borderSubtle,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.md,
   },
   screenTitle: {
-    ...typography.tokens.body,
-    fontSize: 20,
+    ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    fontWeight: '800',
   },
   countBadge: {
-    backgroundColor: 'rgba(144, 97, 249, 0.15)',
-    borderRadius: 6,
+    backgroundColor: colors.accentPrimaryBg,
+    borderWidth: 1,
+    borderColor: colors.accentPrimaryBorder,
+    borderRadius: radius.xs + 2,
     paddingVertical: 3,
     paddingHorizontal: 8,
   },
   countText: {
-    color: colors.primary,
-    fontSize: 8,
-    fontWeight: '900',
+    ...typography.tokens.microBadge,
+    color: colors.accentPrimary,
   },
   gridListContent: {
-    padding: spacing.md,
-    paddingBottom: 110,
+    paddingHorizontal: 8,
+    paddingTop: spacing.md,
+    paddingBottom: layout.bottomBarClearance,
   },
   gridRowWrapper: {
-    justifyContent: 'space-between',
-    marginBottom: 12,
+    justifyContent: 'flex-start',
+    marginBottom: spacing.sm,
+    paddingHorizontal: 8,
   },
   gridCardWrapper: {
     flex: 1,
     paddingHorizontal: 4,
     maxWidth: '33.33%',
-  },
-  profileScroll: {
-    padding: spacing.md,
-    gap: 16,
-    paddingBottom: 110,
-  },
-  profileCard: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.card,
-    padding: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-  },
-  avatarCircle: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  avatarText: {
-    color: colors.white,
-    fontSize: 20,
-    fontWeight: '900',
-  },
-  profileMeta: {
-    justifyContent: 'center',
-    gap: 2,
-  },
-  profileName: {
-    ...typography.tokens.body,
-
-    color: colors.textPrimary,
-    
-    fontWeight: '900',
-  },
-  profileTier: {
-    ...typography.tokens.label,
-
-    color: colors.primary,
-    
-    fontWeight: '700',
-  },
-  settingsCard: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.card,
-    padding: spacing.md,
-    gap: 12,
-  },
-  settingsSectionTitle: {
-    ...typography.tokens.label,
-    fontSize: 9, // Small section header
-
-    color: colors.textSecondary,
-    
-    fontWeight: '900',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-  },
-  storageBarContainer: {
-    height: 6,
-    backgroundColor: colors.elevated,
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  storageBarFill: {
-    height: '100%',
-    width: '45%',
-    backgroundColor: colors.secondary,
-  },
-  storageLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  storageLabel: {
-    ...typography.tokens.label,
-
-    color: colors.textMuted,
-    
-    fontWeight: '600',
-  },
-  settingRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    paddingBottom: 12,
-  },
-  settingTextGroup: {
-    flex: 1,
-    paddingRight: 16,
-    gap: 2,
-  },
-  settingLabel: {
-    ...typography.tokens.secondary,
-
-    color: colors.textPrimary,
-    
-    fontWeight: '700',
-  },
-  settingDesc: {
-    ...typography.tokens.label,
-
-    color: colors.textSecondary,
-    
-    lineHeight: 14,
-  },
-  devDashboardBtn: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.control,
-    height: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 4,
-    marginBottom: 4,
-  },
-  devDashboardBtnText: {
-    ...typography.tokens.label,
-    fontSize: 11,
-
-    color: colors.white,
-    
-    fontWeight: '900',
-  },
-  settingItemBorder: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    paddingVertical: 10,
-  },
-  settingItemBorderLast: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 10,
-  },
-  settingLabelStatic: {
-    ...typography.tokens.secondary,
-
-    color: colors.textPrimary,
-    
-    fontWeight: '700',
-  },
-  settingValueStatic: {
-    ...typography.tokens.label,
-    fontSize: 11,
-
-    color: colors.textSecondary,
-    
-    fontWeight: '600',
-  },
-  settingValueActive: {
-    ...typography.tokens.caption,
-
-    color: colors.primary,
-    
-    fontWeight: '800',
   },
   devHeader: {
     height: 56,
@@ -1029,84 +1284,74 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surface,
+    borderBottomColor: colors.borderSubtle,
+    backgroundColor: colors.bgSurface,
   },
   devBackBtn: {
+    minHeight: 40,
+    justifyContent: 'center',
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: radius.sm,
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: colors.bgSurfaceHover,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderSubtle,
   },
   devBackBtnText: {
-    ...typography.tokens.label,
-
-    color: colors.textSecondary,
-    
-    fontWeight: '900',
+    ...typography.tokens.button,
+    color: colors.textMeta,
   },
   devHeaderTitle: {
-    ...typography.tokens.body,
-
+    ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    
-    fontWeight: '900',
     flex: 1,
     textAlign: 'center',
   },
   bottomTabBar: {
     position: 'absolute',
-    bottom: Platform.OS === 'ios' ? 28 : 20,
-    left: 24,
-    right: 24,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: 'rgba(23, 23, 28, 0.92)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: Platform.OS === 'ios' ? 76 : 64,
+    paddingBottom: Platform.OS === 'ios' ? 16 : 6,
+    paddingTop: 6,
+    backgroundColor: colors.bgSurface,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
     paddingHorizontal: 8,
-    shadowColor: '#000000',
-    shadowOffset: {width: 0, height: 8},
-    shadowOpacity: 0.45,
-    shadowRadius: 16,
-    elevation: 8,
   },
   tabItem: {
+    minWidth: 56,
+    minHeight: 48,
     justifyContent: 'center',
     alignItems: 'center',
+    gap: 3,
   },
-  iconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-    overflow: 'hidden',
+  tabLabel: {
+    ...typography.getInterFontStyle('600'),
+    fontSize: 11,
+    lineHeight: 13,
   },
-  iconContainerActive: {
-    backgroundColor: colors.primary,
-    borderRadius: 24,
+  tabLabelActive: {
+    color: colors.accentPrimary,
+  },
+  tabLabelInactive: {
+    color: colors.textMutedAccessible,
   },
   loadingOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(9, 9, 11, 0.9)',
+    backgroundColor: colors.overlay,
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: zIndex.loader,
     gap: 16,
   },
   loadingText: {
-    ...typography.tokens.label,
-
-    color: colors.primary,
-    
-    fontWeight: '900',
-    letterSpacing: 1.5,
+    ...typography.tokens.metaMedium,
+    color: colors.accentPrimary,
   },
   topNavSafeArea: {
     backgroundColor: colors.surface,

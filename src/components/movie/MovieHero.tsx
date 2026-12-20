@@ -2,6 +2,7 @@ import React from 'react';
 import {View, StyleSheet, Image, Animated, Dimensions} from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import {MovieDetail} from '../../data/models';
+import {colors} from '../../theme';
 
 const {height: SCREEN_HEIGHT} = Dimensions.get('window');
 const HERO_HEIGHT = SCREEN_HEIGHT * 0.5;
@@ -63,7 +64,7 @@ export const MovieHero: React.FC<MovieHeroProps> = ({movie, scrollY}) => {
           'rgba(9, 9, 11, 0)',
           'rgba(9, 9, 11, 0.4)',
           'rgba(9, 9, 11, 0.85)',
-          '#09090B',
+          colors.bgApp,
         ]}
         locations={[0, 0.45, 0.85, 1]}
         style={styles.gradientBottom}
@@ -77,7 +78,7 @@ const styles = StyleSheet.create({
     height: HERO_HEIGHT,
     position: 'relative',
     overflow: 'hidden',
-    backgroundColor: '#09090B',
+    backgroundColor: colors.bgApp,
   },
   backdropWrapper: {
     ...StyleSheet.absoluteFillObject,
@@ -91,7 +92,7 @@ const styles = StyleSheet.create({
   backdropPlaceholder: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#1E1E24',
+    backgroundColor: colors.bgSurfaceHover,
   },
   gradientTop: {
     position: 'absolute',

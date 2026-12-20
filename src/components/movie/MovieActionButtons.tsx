@@ -9,9 +9,9 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {movieTheme} from './theme';
 import {MovieDetail} from '../../data/models';
-import {typography} from '../../theme';
+import {getPrimaryTrailerInfo} from '../../services/tmdb.service';
+import {colors, radius, typography} from '../../theme';
 
 interface MovieActionButtonsProps {
   movie: MovieDetail;
@@ -78,7 +78,8 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
   };
 
   const isTrailerLoading = !!movie.enrichmentPending;
-  const hasTrailer = !!movie.trailerKey;
+  const {activeTrailerKey} = getPrimaryTrailerInfo(movie);
+  const hasTrailer = !!activeTrailerKey;
 
   return (
     <View style={styles.container}>
@@ -89,18 +90,10 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
           <Icon
             name={isWatchlisted ? 'bookmark' : 'bookmark-outline'}
             size={20}
-            color={
-              isWatchlisted ? movieTheme.colors.primary : movieTheme.colors.text
-            }
+            color={colors.textPrimary}
             style={styles.btnIconSpacing}
           />
-          <Text
-            style={[
-              styles.buttonText,
-              isWatchlisted && {color: movieTheme.colors.primary},
-            ]}>
-            Watchlist
-          </Text>
+          <Text style={styles.buttonText}>Watchlist</Text>
         </ScalePressable>
 
         {movie.downloadLinks && movie.downloadLinks.length > 0 && (
@@ -110,7 +103,7 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
             <Icon
               name="arrow-down-outline"
               size={20}
-              color={movieTheme.colors.primary}
+              color={colors.accentPrimary}
               style={styles.btnIconSpacing}
             />
             <Text style={styles.downloadButtonText}>Download</Text>
@@ -129,22 +122,21 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
           {isTrailerLoading ? (
             <ActivityIndicator
               size="small"
-              color={movieTheme.colors.primary}
+              color={colors.accentPrimary}
               style={styles.btnIconSpacing}
             />
           ) : (
             <Icon
               name="play-circle-outline"
               size={20}
-              color={hasTrailer ? '#38bdf8' : movieTheme.colors.text}
+              color={hasTrailer ? colors.textPrimary : colors.textMeta}
               style={styles.btnIconSpacing}
             />
           )}
           <Text
             style={[
               styles.buttonText,
-              hasTrailer && {color: '#38bdf8'},
-              !isTrailerLoading && !hasTrailer && {color: movieTheme.colors.secondary},
+              !isTrailerLoading && !hasTrailer && {color: colors.textMeta},
             ]}>
             Trailer
           </Text>
@@ -156,7 +148,7 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
           <Icon
             name="share-social-outline"
             size={20}
-            color={movieTheme.colors.text}
+            color={colors.textPrimary}
             style={styles.btnIconSpacing}
           />
           <Text style={styles.buttonText}>Share</Text>
@@ -179,32 +171,26 @@ const styles = StyleSheet.create({
   largeButton: {
     flex: 1,
     height: 52,
-    borderRadius: movieTheme.radius.cardControl,
+    borderRadius: radius.cardControl,
     flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
   },
   playButton: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.accentPrimarySolid,
   },
   playButtonText: {
-    ...typography.tokens.navigation,
-
-    color: '#000000',
-    
-    fontWeight: movieTheme.typography.weights.bold,
+    ...typography.tokens.button,
+    color: colors.textPrimary,
   },
   downloadButton: {
     backgroundColor: 'transparent',
     borderWidth: 0,
   },
   downloadButtonText: {
-    ...typography.tokens.caption,
+    ...typography.tokens.microBadge,
     fontSize: 11,
-
-    color: movieTheme.colors.primary,
-    
-    fontWeight: movieTheme.typography.weights.bold,
+    color: colors.accentPrimary,
   },
   secondaryRow: {
     flexDirection: 'row',
@@ -212,8 +198,8 @@ const styles = StyleSheet.create({
   },
   auxButton: {
     flex: 1,
-    height: 38,
-    borderRadius: movieTheme.radius.compactControl,
+    height: 44,
+    borderRadius: radius.compactControl,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -228,12 +214,9 @@ const styles = StyleSheet.create({
     borderWidth: 0,
   },
   buttonText: {
-    ...typography.tokens.caption,
+    ...typography.tokens.microBadge,
     fontSize: 11,
-
-    color: movieTheme.colors.text,
-    
-    fontWeight: movieTheme.typography.weights.semibold,
+    color: colors.textPrimary,
   },
   btnIconSpacing: {
     marginBottom: 4,

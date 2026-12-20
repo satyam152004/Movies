@@ -1,10 +1,9 @@
 import React, {useMemo} from 'react';
 import {View, Text, StyleSheet, ScrollView} from 'react-native';
-import {movieTheme} from './theme';
 import {MovieCard} from '../cards/MovieCard';
 import {CatalogItem, MovieDetail} from '../../data/models';
 import {formatDisplayTitle} from '../../utils/formatDisplayTitle';
-import {typography} from '../../theme';
+import {colors, typography} from '../../theme';
 
 interface MovieRecommendationsProps {
   currentMovie: MovieDetail;
@@ -94,14 +93,10 @@ const styles = StyleSheet.create({
     marginVertical: 16,
   },
   sectionTitle: {
-    ...typography.tokens.button,
-
-    
-    fontWeight: movieTheme.typography.weights.bold,
-    color: movieTheme.colors.text,
+    ...typography.tokens.sectionLabel,
+    color: colors.textMuted,
     paddingHorizontal: 16,
     marginBottom: 12,
-    letterSpacing: 1,
   },
   scrollContent: {
     paddingHorizontal: 16,

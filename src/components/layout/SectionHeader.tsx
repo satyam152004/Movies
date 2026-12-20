@@ -7,26 +7,33 @@ interface SectionHeaderProps {
   title: string;
   onPressSeeAll?: () => void;
   seeAllText?: string;
+  variant?: 'heading' | 'label';
 }
 
 export const SectionHeader: React.FC<SectionHeaderProps> = ({
   title,
   onPressSeeAll,
-  seeAllText = 'View All',
+  seeAllText = 'View all',
+  variant = 'heading',
 }) => {
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>{title}</Text>
+      <Text style={variant === 'label' ? styles.labelTitle : styles.title}>
+        {title}
+      </Text>
       {onPressSeeAll && (
         <TouchableOpacity
           onPress={onPressSeeAll}
           activeOpacity={0.7}
-          style={styles.seeAllBtn}>
+          style={styles.seeAllBtn}
+          hitSlop={{top: 10, bottom: 10, left: 8, right: 8}}
+          accessibilityRole="button"
+          accessibilityLabel={`${seeAllText} ${title}`}>
           <Text style={styles.seeAll}>{seeAllText}</Text>
           <Icon
             name="chevron-forward"
             size={14}
-            color={colors.primary}
+            color={colors.accentPrimary}
             style={styles.chevron}
           />
         </TouchableOpacity>
@@ -44,26 +51,24 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   title: {
-    ...typography.tokens.h3,
-
+    ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    
-    fontWeight: typography.weights.heavy,
-    letterSpacing: 0.5,
+  },
+  labelTitle: {
+    ...typography.tokens.sectionLabel,
+    color: colors.textMuted,
   },
   seeAllBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 32,
     gap: 2,
   },
   seeAll: {
-    ...typography.tokens.caption,
-
-    color: colors.primary,
-    
-    fontWeight: typography.weights.bold,
+    ...typography.tokens.button,
+    color: colors.accentPrimary,
   },
   chevron: {
-    marginTop: 1.5,
+    marginTop: 1,
   },
 });

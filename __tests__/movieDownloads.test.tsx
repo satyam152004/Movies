@@ -301,7 +301,7 @@ describe('MovieDownloads single-option-per-quality selection', () => {
     });
 
     const json = JSON.stringify(tree!.toJSON());
-    expect(json).toContain('Data Saver (480p)');
+    expect(json).toContain('Data saver (480p)');
     expect(json).toContain('HD (720p)');
     expect(json).toContain('Full HD (1080p)');
     expect(json).toContain('Recommended');

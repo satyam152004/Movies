@@ -1,8 +1,9 @@
 import React from 'react';
 import {View, Text, StyleSheet} from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {movieTheme} from './theme';
 import {MovieDetail} from '../../data/models';
+import {colors, typography} from '../../theme';
+import {formatDisplayDate} from '../../utils/formatDisplayTitle';
 
 interface MovieMetadataProps {
   movie: MovieDetail;
@@ -57,7 +58,7 @@ export const MovieMetadata: React.FC<MovieMetadataProps> = ({movie}) => {
 
         {movie.date && (
           <View style={[styles.badge, styles.yearBadge]}>
-            <Text style={styles.badgeText}>{movie.date}</Text>
+            <Text style={styles.badgeText}>{formatDisplayDate(movie.date)}</Text>
           </View>
         )}
 
@@ -97,38 +98,35 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   badge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: colors.bgSurfaceHover,
     borderRadius: 6,
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: colors.borderSubtle,
   },
   badgeText: {
-    color: movieTheme.colors.secondary,
-    fontSize: movieTheme.typography.sizes.badge,
-    fontWeight: movieTheme.typography.weights.semibold,
+    ...typography.tokens.microBadge,
+    color: colors.textMeta,
   },
 
   hdrBadge: {
-    backgroundColor: 'rgba(139, 92, 246, 0.12)',
-    borderColor: 'rgba(139, 92, 246, 0.25)',
+    backgroundColor: colors.accentPrimaryBg,
+    borderColor: colors.accentPrimaryBorder,
   },
   hdrText: {
-    color: movieTheme.colors.primary,
-    fontSize: movieTheme.typography.sizes.badge,
-    fontWeight: movieTheme.typography.weights.bold,
+    ...typography.tokens.microBadge,
+    color: colors.accentPrimary,
   },
   yearBadge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: colors.bgSurfaceHover,
   },
   certBadge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    backgroundColor: colors.bgSurfaceHover,
+    borderColor: colors.borderSubtle,
   },
   certText: {
-    color: '#FFFFFF',
-    fontSize: movieTheme.typography.sizes.badge,
-    fontWeight: movieTheme.typography.weights.bold,
+    ...typography.tokens.microBadge,
+    color: colors.textPrimary,
   },
 });

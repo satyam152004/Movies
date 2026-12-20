@@ -7,7 +7,7 @@ import {
   Image,
   TouchableOpacity,
 } from 'react-native';
-import {movieTheme} from './theme';
+import {colors, radius, typography} from '../../theme';
 
 interface MovieGalleryProps {
   screenshots: string[];
@@ -52,12 +52,10 @@ const styles = StyleSheet.create({
     marginVertical: 16,
   },
   sectionTitle: {
-    fontSize: 14,
-    fontWeight: movieTheme.typography.weights.bold,
-    color: movieTheme.colors.text,
+    ...typography.tokens.sectionLabel,
+    color: colors.textMuted,
     paddingHorizontal: 16,
     marginBottom: 12,
-    letterSpacing: 1,
   },
   scrollContent: {
     paddingHorizontal: 16,
@@ -66,11 +64,11 @@ const styles = StyleSheet.create({
   card: {
     width: 160,
     height: 90,
-    borderRadius: movieTheme.radius.compactControl,
+    borderRadius: radius.compactControl,
     overflow: 'hidden',
-    backgroundColor: movieTheme.colors.card,
+    backgroundColor: colors.bgSurface,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: colors.borderSubtle,
   },
   image: {
     width: '100%',

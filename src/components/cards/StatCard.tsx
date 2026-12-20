@@ -16,7 +16,7 @@ export const StatCard: React.FC<StatCardProps> = ({
   value,
   subLabel,
   progress,
-  progressColor = colors.secondary,
+  progressColor = colors.accentPrimary,
 }) => {
   return (
     <AppCard style={styles.card}>
@@ -31,7 +31,7 @@ export const StatCard: React.FC<StatCardProps> = ({
               style={[
                 styles.progressFill,
                 {
-                  width: `${Math.min(100, progress * 100)}%`,
+                  width: `${Math.min(100, Math.max(0, progress) * 100)}%`,
                   backgroundColor: progressColor,
                 },
               ]}
@@ -50,27 +50,17 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   label: {
-    ...typography.tokens.label,
-
-    color: colors.textSecondary,
-    
-    fontWeight: typography.weights.heavy,
-    letterSpacing: 1,
+    ...typography.tokens.sectionLabel,
+    color: colors.textMutedAccessible,
   },
   value: {
     ...typography.tokens.h2,
-
     color: colors.textPrimary,
-    
-    fontWeight: typography.weights.heavy,
     marginTop: 2,
   },
   subLabel: {
-    ...typography.tokens.label,
-
-    color: colors.textMuted,
-    
-    fontWeight: typography.weights.semibold,
+    ...typography.tokens.microBadge,
+    color: colors.textMutedAccessible,
     marginTop: 2,
   },
   progressContainer: {
@@ -78,7 +68,7 @@ const styles = StyleSheet.create({
   },
   progressBar: {
     height: 6,
-    backgroundColor: colors.elevated,
+    backgroundColor: colors.bgSurfaceHover,
     borderRadius: 3,
     overflow: 'hidden',
   },

@@ -119,7 +119,7 @@ export class DirectDownloadStrategy implements BaseStrategy {
         id: Math.random().toString(36).substring(7),
         type: 'CLICK',
         selector: best.label,
-        delayMs: 1000,
+        delayMs: 250,
       };
     }
     return null;

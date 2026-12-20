@@ -1,8 +1,6 @@
 import {NativeModules} from 'react-native';
 import {ScraperService} from './scraper.service';
 
-const {DownloadModule} = NativeModules;
-
 export interface DownloadRecord {
   id: string; // Native DownloadManager ID
   movieTitle: string;
@@ -25,9 +23,57 @@ export interface DownloadRecord {
   lastBytesDownloaded: number;
   lastUpdated: number;
   imageUrl?: string;
+  moviePageUrl?: string;
+  resolution?: string;
+}
+
+export type StartDownloadOutcome =
+  | 'started'
+  | 'already_active'
+  | 'already_completed';
+
+export interface StartDownloadResult {
+  id: string;
+  outcome: StartDownloadOutcome;
+  existingStatus: DownloadRecord['status'];
+  resolution?: string;
+}
+
+export interface StartDownloadOptions {
+  resolution?: string;
+  forceRedownload?: boolean;
 }
 
 type DownloadListener = (records: DownloadRecord[]) => void;
+
+const hashUrlShort = (url: string): string => {
+  let hash = 2166136261;
+  for (let i = 0; i < url.length; i++) {
+    hash ^= url.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return ('000000' + (hash >>> 0).toString(16)).slice(-6);
+};
+
+const normalizeQualityTag = (resolution?: string): string => {
+  if (!resolution) {
+    return '';
+  }
+  const upper = resolution.toUpperCase();
+  if (upper.includes('2160') || upper.includes('4K')) {
+    return '4K';
+  }
+  if (upper.includes('1080')) {
+    return '1080p';
+  }
+  if (upper.includes('720')) {
+    return '720p';
+  }
+  if (upper.includes('480')) {
+    return '480p';
+  }
+  return resolution.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 12);
+};
 
 const formatSize = (bytes: number): string => {
   if (bytes <= 0) return '0.0 MB';
@@ -38,12 +84,65 @@ const formatSize = (bytes: number): string => {
   return `${mb.toFixed(1)} MB`;
 };
 
+const SEC_PER_MIN = 60;
+const SEC_PER_HOUR = 3600;
+const SEC_PER_DAY = 86400;
+const SEC_PER_MONTH = 30 * SEC_PER_DAY;
+const SEC_PER_YEAR = 365 * SEC_PER_DAY;
+
+/**
+ * Formats remaining download seconds into a compact, human-readable ETA
+ * covering seconds, minutes, hours, days, months, and years.
+ */
+export function formatDownloadEta(remainingSeconds: number): string {
+  if (!Number.isFinite(remainingSeconds) || remainingSeconds < 0) {
+    return '--:--';
+  }
+
+  const totalSec = Math.floor(remainingSeconds);
+  if (totalSec < SEC_PER_MIN) {
+    return `${totalSec}s`;
+  }
+
+  if (totalSec >= SEC_PER_YEAR) {
+    const years = Math.floor(totalSec / SEC_PER_YEAR);
+    const months = Math.min(
+      11,
+      Math.floor((totalSec % SEC_PER_YEAR) / SEC_PER_MONTH),
+    );
+    return months > 0 ? `${years}y ${months}mo` : `${years}y`;
+  }
+
+  if (totalSec >= SEC_PER_MONTH) {
+    const months = Math.floor(totalSec / SEC_PER_MONTH);
+    const days = Math.floor((totalSec % SEC_PER_MONTH) / SEC_PER_DAY);
+    return days > 0 ? `${months}mo ${days}d` : `${months}mo`;
+  }
+
+  if (totalSec >= SEC_PER_DAY) {
+    const days = Math.floor(totalSec / SEC_PER_DAY);
+    const hours = Math.floor((totalSec % SEC_PER_DAY) / SEC_PER_HOUR);
+    return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  }
+
+  if (totalSec >= SEC_PER_HOUR) {
+    const hours = Math.floor(totalSec / SEC_PER_HOUR);
+    const minutes = Math.floor((totalSec % SEC_PER_HOUR) / SEC_PER_MIN);
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+
+  const minutes = Math.floor(totalSec / SEC_PER_MIN);
+  const seconds = totalSec % SEC_PER_MIN;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
+
 export class DownloadService {
   private static instance: DownloadService;
   private downloads: DownloadRecord[] = [];
   private listeners = new Set<DownloadListener>();
   private syncTimer: NodeJS.Timeout | null = null;
   private scraper = ScraperService.getInstance();
+  private lastStartOutcome: StartDownloadResult | null = null;
 
   private constructor() {
     this.init();
@@ -59,7 +158,7 @@ export class DownloadService {
   private async init() {
     try {
       this.scraper.log('Initializing DownloadService...', 'info');
-      const data = await DownloadModule.loadDownloadsData();
+      const data = await NativeModules.DownloadModule.loadDownloadsData();
       if (data) {
         this.downloads = JSON.parse(data);
         this.scraper.log(
@@ -84,7 +183,7 @@ export class DownloadService {
 
   public async reloadDownloads() {
     try {
-      const data = await DownloadModule.loadDownloadsData();
+      const data = await NativeModules.DownloadModule.loadDownloadsData();
       if (data) {
         this.downloads = JSON.parse(data);
       } else {
@@ -126,7 +225,7 @@ export class DownloadService {
   private async persist() {
     try {
       const data = JSON.stringify(this.downloads);
-      await DownloadModule.saveDownloadsData(data);
+      await NativeModules.DownloadModule.saveDownloadsData(data);
     } catch (err: any) {
       this.scraper.log(
         `Failed to persist downloads state: ${err.message}`,
@@ -139,13 +238,19 @@ export class DownloadService {
     return this.downloads.find(d => d.downloadUrl === url);
   }
 
+  public getLastStartOutcome(): StartDownloadResult | null {
+    return this.lastStartOutcome;
+  }
+
   public async startDownload(
     movieTitle: string,
     fileSize: string,
     downloadUrl: string,
     imageUrl?: string,
+    moviePageUrl?: string,
+    options?: StartDownloadOptions,
   ): Promise<string> {
-    // 1. Prevent duplicates for active tasks
+    // 1. Prevent duplicates for active or completed tasks
     const existing = this.downloads.find(d => d.downloadUrl === downloadUrl);
     if (existing) {
       if (
@@ -157,41 +262,67 @@ export class DownloadService {
           `Download already active for "${movieTitle}". Directing to current task.`,
           'warn',
         );
+        this.lastStartOutcome = {
+          id: existing.id,
+          outcome: 'already_active',
+          existingStatus: existing.status,
+          resolution: existing.resolution,
+        };
         return existing.id;
       }
-      // If failed/cancelled, we retry/remove first
+      if (existing.status === 'completed' && !options?.forceRedownload) {
+        this.scraper.log(
+          `Download already completed for "${movieTitle}". Preserving existing file.`,
+          'info',
+        );
+        this.lastStartOutcome = {
+          id: existing.id,
+          outcome: 'already_completed',
+          existingStatus: 'completed',
+          resolution: existing.resolution,
+        };
+        return existing.id;
+      }
+      // If failed/cancelled (or explicit forceRedownload), replace old record
       this.downloads = this.downloads.filter(
         d => d.downloadUrl !== downloadUrl,
       );
     }
 
-    // 2. Clean filename
-    const sanitizedTitle = movieTitle
-      .replace(/[^a-zA-Z0-9_\-\s]/g, '')
-      .trim()
-      .replace(/\s+/g, '_');
-    const extension = this.getFileExtension(downloadUrl);
-    const fileName = `${sanitizedTitle}_${fileSize.replace(
-      /\s+/g,
-      '',
-    )}${extension}`;
+    // 2. Normalize protocol-relative URLs (e.g. //site.com -> https://site.com)
+    let finalUrl = downloadUrl;
+    if (finalUrl.startsWith('//')) {
+      finalUrl = 'https:' + finalUrl;
+    }
+
+    // 3. Clean unique filename (title + quality + size + short URL hash)
+    const sanitizedTitle =
+      movieTitle
+        .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+        .trim()
+        .replace(/\s+/g, '_') || 'Movie';
+    const qualityTag = normalizeQualityTag(options?.resolution);
+    const sizeTag =
+      fileSize && fileSize.trim().toLowerCase() !== 'unknown size'
+        ? fileSize.replace(/[^a-zA-Z0-9._-]/g, '')
+        : '';
+    const urlHash = hashUrlShort(finalUrl);
+    const extension = this.getFileExtension(finalUrl);
+    const fileName =
+      [sanitizedTitle, qualityTag, sizeTag, urlHash]
+        .filter(Boolean)
+        .join('_') + extension;
 
     this.scraper.log(
       `Enqueuing download via system manager: ${fileName}`,
       'info',
     );
 
-    // 3. Normalize protocol-relative URLs (e.g. //site.com -> https://site.com)
-    let finalUrl = downloadUrl;
-    if (finalUrl.startsWith('//')) {
-      finalUrl = 'https:' + finalUrl;
-    }
-
     // 4. Trigger native enqueue with persistent ID
     const id =
       Date.now().toString() + '_' + Math.floor(Math.random() * 1000).toString();
     try {
-      await DownloadModule.enqueueDownload(id, finalUrl, movieTitle, fileName);
+      await NativeModules.DownloadModule.enqueueDownload(id, finalUrl, movieTitle, fileName);
       const newRecord: DownloadRecord = {
         id,
         movieTitle,
@@ -210,11 +341,22 @@ export class DownloadService {
         lastBytesDownloaded: 0,
         lastUpdated: Date.now(),
         imageUrl,
+        moviePageUrl,
+        resolution: options?.resolution,
       };
 
       this.downloads = [newRecord, ...this.downloads];
+      this.lastStartOutcome = {
+        id,
+        outcome: 'started',
+        existingStatus: 'pending',
+        resolution: options?.resolution,
+      };
       await this.persist();
       this.notifyListeners();
+      setTimeout(() => {
+        this.syncStatus();
+      }, 250);
       return id;
     } catch (err: any) {
       this.scraper.log(`Native enqueue failed: ${err.message}`, 'error');
@@ -230,7 +372,7 @@ export class DownloadService {
 
     this.scraper.log(`Pausing download: "${record.movieTitle}"`, 'info');
     try {
-      await DownloadModule.pauseDownload(id);
+      await NativeModules.DownloadModule.pauseDownload(id);
       record.status = 'paused';
       record.downloadSpeed = '0.0 MB/s';
       record.eta = 'Paused';
@@ -240,6 +382,9 @@ export class DownloadService {
 
       await this.persist();
       this.notifyListeners();
+      setTimeout(() => {
+        this.syncStatus();
+      }, 250);
     } catch (err: any) {
       this.scraper.log(
         `Failed to pause download task: ${err.message}`,
@@ -262,7 +407,7 @@ export class DownloadService {
     const actionText = record.status === 'paused' ? 'Resuming' : 'Retrying';
     this.scraper.log(`${actionText} download: "${record.movieTitle}"`, 'info');
     try {
-      await DownloadModule.enqueueDownload(
+      await NativeModules.DownloadModule.enqueueDownload(
         record.id,
         record.downloadUrl,
         record.movieTitle,
@@ -279,6 +424,9 @@ export class DownloadService {
 
       await this.persist();
       this.notifyListeners();
+      setTimeout(() => {
+        this.syncStatus();
+      }, 250);
     } catch (err: any) {
       this.scraper.log(
         `Failed to resume download task: ${err.message}`,
@@ -295,7 +443,7 @@ export class DownloadService {
 
     this.scraper.log(`Cancelling download: "${record.movieTitle}"`, 'info');
     try {
-      await DownloadModule.cancelDownload(id);
+      await NativeModules.DownloadModule.cancelDownload(id);
       record.status = 'cancelled';
       record.progress = 0;
       record.downloadSpeed = '0.0 MB/s';
@@ -306,6 +454,9 @@ export class DownloadService {
 
       await this.persist();
       this.notifyListeners();
+      setTimeout(() => {
+        this.syncStatus();
+      }, 250);
     } catch (err: any) {
       this.scraper.log(
         `Failed to cancel download task: ${err.message}`,
@@ -320,7 +471,7 @@ export class DownloadService {
       try {
         // Always attempt to cancel/remove the task natively from the system DownloadManager database,
         // which deletes the associated file (even if completed or paused).
-        await DownloadModule.cancelDownload(id);
+        await NativeModules.DownloadModule.cancelDownload(id);
       } catch (e) {}
     }
     this.downloads = this.downloads.filter(d => d.id !== id);
@@ -348,7 +499,7 @@ export class DownloadService {
       }
 
       try {
-        const nativeStatus = await DownloadModule.getDownloadStatus(record.id);
+        const nativeStatus = await NativeModules.DownloadModule.getDownloadStatus(record.id);
 
         // Anti-race condition check: verify if the record was paused, cancelled, completed,
         // or deleted during the asynchronous native status call.
@@ -401,14 +552,10 @@ export class DownloadService {
             }
 
             // Calculate ETA
-            if (speedBytesPerSec > 1000) {
+            if (totalBytes > 0 && speedBytesPerSec > 100) {
               const remainingBytes = Math.max(0, totalBytes - currentBytes);
               const remainingSec = remainingBytes / speedBytesPerSec;
-              const minutes = Math.floor(remainingSec / 60);
-              const seconds = Math.floor(remainingSec % 60);
-              record.eta = `${minutes.toString().padStart(2, '0')}:${seconds
-                .toString()
-                .padStart(2, '0')}`;
+              record.eta = formatDownloadEta(remainingSec);
             } else {
               record.eta = '--:--';
             }
@@ -448,7 +595,12 @@ export class DownloadService {
         } else if (nativeStatus.status === 'PENDING') {
           record.status = 'pending';
           record.downloadSpeed = '0.0 MB/s';
-          record.eta = 'Waiting...';
+          record.eta = 'Waiting in queue...';
+          changed = true;
+        } else if (nativeStatus.status === 'RETRYING') {
+          record.status = 'pending';
+          record.downloadSpeed = '0.0 MB/s';
+          record.eta = 'Retrying connection...';
           changed = true;
         } else if (nativeStatus.status === 'PAUSED') {
           record.status = 'paused';

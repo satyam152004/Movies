@@ -19,6 +19,21 @@ export const CatalogItemSchema = z.object({
   isDualAudio: z.boolean().optional(),
   isHEVC: z.boolean().optional(),
   rating: z.number().optional(),
+  trailerKey: z.string().optional(),
+  videos: z
+    .array(
+      z.object({
+        key: z.string(),
+        name: z.string(),
+        type: z.string(),
+        official: z.boolean().optional(),
+        language: z.string().optional(),
+        publishedAt: z.string().optional(),
+        seasonNumber: z.number().optional(),
+        source: z.enum(['tmdb', 'scraped']).optional(),
+      }),
+    )
+    .optional(),
 });
 
 // Zod schema for the complete parsed movie detail info
@@ -66,6 +81,21 @@ export const MovieDetailSchema = z.object({
     .optional(),
   enrichmentPending: z.boolean().optional(),
   rating: z.number().optional(),
+  trailerKey: z.string().optional(),
+  videos: z
+    .array(
+      z.object({
+        key: z.string(),
+        name: z.string(),
+        type: z.string(),
+        official: z.boolean().optional(),
+        language: z.string().optional(),
+        publishedAt: z.string().optional(),
+        seasonNumber: z.number().optional(),
+        source: z.enum(['tmdb', 'scraped']).optional(),
+      }),
+    )
+    .optional(),
 });
 
 export type DownloadLink = z.infer<typeof DownloadLinkSchema>;

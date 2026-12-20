@@ -1,7 +1,7 @@
-import React, {useRef, useEffect} from 'react';
-import {View, Text, StyleSheet, ScrollView, Image, Animated} from 'react-native';
-import {movieTheme} from './theme';
-import {typography} from '../../theme';
+import React from 'react';
+import {View, Text, StyleSheet, ScrollView, Image} from 'react-native';
+import {colors, typography} from '../../theme';
+import {SkeletonProvider, SkeletonBone} from '../feedback/Skeletons';
 
 interface MovieCastProps {
   stars: string[];
@@ -23,36 +23,18 @@ export const MovieCast: React.FC<MovieCastProps> = ({
   enrichedCast,
   enrichmentPending = false,
 }) => {
-  const shimmerAnim = useRef(new Animated.Value(0.3)).current;
-
-  useEffect(() => {
-    if (enrichmentPending) {
-      const anim = Animated.loop(
-        Animated.sequence([
-          Animated.timing(shimmerAnim, {
-            toValue: 0.7,
-            duration: 1000,
-            useNativeDriver: true,
-          }),
-          Animated.timing(shimmerAnim, {
-            toValue: 0.3,
-            duration: 1000,
-            useNativeDriver: true,
-          }),
-        ]),
-      );
-      anim.start();
-      return () => anim.stop();
-    }
-  }, [enrichmentPending, shimmerAnim]);
-
-  const hasEnriched = enrichedCast && enrichedCast.length > 0;
-  const castList = hasEnriched ? enrichedCast : stars;
+  const hasEnriched = Boolean(enrichedCast && enrichedCast.length > 0);
+  const rawCastList: Array<
+    string | {name: string; character: string; profileUrl: string}
+  > = hasEnriched ? enrichedCast! : stars || [];
+  const castList = rawCastList.filter(item => {
+    const name = typeof item === 'string' ? item : item?.name;
+    return Boolean(name && /[\p{L}\p{N}]/u.test(name));
+  });
 
   if (enrichmentPending && (!castList || castList.length === 0)) {
-    const style = {opacity: shimmerAnim};
     return (
-      <View style={styles.container}>
+      <SkeletonProvider accessibilityLabel="Loading cast" style={styles.container}>
         <Text style={styles.sectionTitle}>Cast</Text>
         <ScrollView
           horizontal
@@ -60,25 +42,23 @@ export const MovieCast: React.FC<MovieCastProps> = ({
           contentContainerStyle={styles.scrollContent}>
           {[1, 2, 3, 4, 5].map(i => (
             <View key={i} style={styles.castCard}>
-              <Animated.View style={[styles.avatarWrapper, style, {backgroundColor: 'rgba(255, 255, 255, 0.08)', borderColor: 'rgba(255, 255, 255, 0.05)'}]} />
-              <Animated.View
-                style={[
-                  styles.skeletonLine,
-                  {width: 55, height: 10, marginTop: 8},
-                  style,
-                ]}
+              <SkeletonBone width={60} height={60} borderRadius={30} />
+              <SkeletonBone
+                width={55}
+                height={10}
+                borderRadius={4}
+                style={styles.skeletonName}
               />
-              <Animated.View
-                style={[
-                  styles.skeletonLine,
-                  {width: 40, height: 8, marginTop: 4},
-                  style,
-                ]}
+              <SkeletonBone
+                width={40}
+                height={8}
+                borderRadius={4}
+                style={styles.skeletonRole}
               />
             </View>
           ))}
         </ScrollView>
-      </View>
+      </SkeletonProvider>
     );
   }
 
@@ -137,12 +117,10 @@ const styles = StyleSheet.create({
     marginVertical: 16,
   },
   sectionTitle: {
-    ...typography.tokens.button,
-    fontWeight: movieTheme.typography.weights.bold,
-    color: movieTheme.colors.text,
+    ...typography.tokens.sectionLabel,
+    color: colors.textMuted,
     paddingHorizontal: 16,
     marginBottom: 12,
-    letterSpacing: 1,
   },
   scrollContent: {
     paddingHorizontal: 16,
@@ -153,13 +131,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   avatarWrapper: {
-    width: 60, // Target size: ~60dp
+    width: 60,
     height: 60,
     borderRadius: 30,
     overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    backgroundColor: '#1E1E24',
+    borderColor: colors.borderSubtle,
+    backgroundColor: colors.bgSurfaceHover,
   },
   avatarImage: {
     width: '100%',
@@ -168,39 +146,34 @@ const styles = StyleSheet.create({
   fallbackAvatar: {
     width: '100%',
     height: '100%',
-    backgroundColor: 'rgba(139, 92, 246, 0.15)', // CineApp signature purple tint
+    backgroundColor: colors.accentPrimaryBg,
     alignItems: 'center',
     justifyContent: 'center',
   },
   fallbackText: {
-    ...typography.tokens.body,
-
-    color: movieTheme.colors.primary,
-    
-    fontWeight: '700',
-    letterSpacing: 0.5,
+    ...typography.tokens.cardTitle,
+    color: colors.accentPrimary,
   },
   actorName: {
-    color: movieTheme.colors.text,
+    ...typography.getInterFontStyle('600'),
+    color: colors.textPrimary,
     fontSize: 11,
-    fontWeight: movieTheme.typography.weights.semibold,
     marginTop: 6,
     textAlign: 'center',
     width: '100%',
   },
   characterName: {
-    ...typography.tokens.label,
-    fontSize: 9,
-
-    color: movieTheme.colors.secondary,
-    
-    fontWeight: movieTheme.typography.weights.regular,
+    ...typography.getInterFontStyle('400'),
+    fontSize: 10,
+    color: colors.textMeta,
     marginTop: 1,
     textAlign: 'center',
     width: '100%',
   },
-  skeletonLine: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 4,
+  skeletonName: {
+    marginTop: 8,
+  },
+  skeletonRole: {
+    marginTop: 4,
   },
 });

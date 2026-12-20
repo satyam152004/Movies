@@ -132,7 +132,7 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
     }
 
     private fun runDownload(task: DownloadTask) {
-        val maxRetries = 10
+        val maxRetries = 5
         task.status = "RUNNING"
         DownloadTaskPersistence.saveTasks(reactApplicationContext, activeTasks)
 
@@ -143,6 +143,7 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
             var success = false
 
             try {
+                task.status = "RUNNING"
                 // authorative check of .part file size on disk
                 val existingLength = if (task.temporaryFile.exists()) task.temporaryFile.length() else 0L
                 task.bytesDownloaded = existingLength
@@ -150,18 +151,47 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
 
                 Log.d(TAG, "[RANGE_REQUEST] Task ${task.id} connecting. Local offset = $existingLength bytes")
 
-                val url = URL(task.url)
-                connection = url.openConnection() as HttpURLConnection
-                connection.connectTimeout = 30000
-                connection.readTimeout = 30000
+                var currentUrl = task.url
+                var redirects = 0
+                var responseCode = 0
 
-                var isResume = false
-                if (existingLength > 0) {
-                    connection.setRequestProperty("Range", "bytes=$existingLength-")
+                while (redirects < 5) {
+                    val url = URL(currentUrl)
+                    connection = url.openConnection() as HttpURLConnection
+                    connection.connectTimeout = 15000
+                    connection.readTimeout = 20000
+                    connection.instanceFollowRedirects = false
+                    connection.setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                    )
+
+                    if (existingLength > 0) {
+                        connection.setRequestProperty("Range", "bytes=$existingLength-")
+                    }
+
+                    connection.connect()
+                    responseCode = connection.responseCode
+
+                    if (responseCode == HttpURLConnection.HTTP_MOVED_PERM ||
+                        responseCode == HttpURLConnection.HTTP_MOVED_TEMP ||
+                        responseCode == HttpURLConnection.HTTP_SEE_OTHER ||
+                        responseCode == 307 ||
+                        responseCode == 308
+                    ) {
+                        val location = connection.getHeaderField("Location")
+                        connection.disconnect()
+                        if (location.isNullOrEmpty()) {
+                            break
+                        }
+                        currentUrl = URL(url, location).toString()
+                        redirects++
+                    } else {
+                        break
+                    }
                 }
 
-                connection.connect()
-                val responseCode = connection.responseCode
+                val activeConnection = connection ?: throw IOException("Failed to establish HTTP connection")
 
                 // Fast-fail check on permanent errors
                 val isPermanentError = when (responseCode) {
@@ -176,9 +206,10 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
                     break
                 }
 
+                var isResume = false
                 // Handle HTTP 416 (Range Not Satisfiable)
                 if (responseCode == HttpURLConnection.HTTP_REQ_TOO_LONG || responseCode == 416) {
-                    val contentRange = connection.getHeaderField("Content-Range")
+                    val contentRange = activeConnection.getHeaderField("Content-Range")
                     var totalFromServer = 0L
                     if (contentRange != null) {
                         val parts = contentRange.split("/")
@@ -217,14 +248,14 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
                         task.bytesDownloaded = 0L
                     }
 
-                    val contentLength = connection.contentLengthLong
+                    val contentLength = activeConnection.contentLengthLong
                     if (contentLength != -1L) {
                         task.bytesTotal = if (isResume) existingLength + contentLength else contentLength
                     } else if (task.bytesTotal == 0L) {
                         task.bytesTotal = 0L
                     }
 
-                    inputStream = BufferedInputStream(connection.inputStream)
+                    inputStream = BufferedInputStream(activeConnection.inputStream)
                     val buffer = ByteArray(8192)
                     var bytesRead: Int
 

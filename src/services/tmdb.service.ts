@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {CacheStorage} from './storage/cache.storage';
 import {Image} from 'react-native';
-import {MovieDetail} from '../data/models';
+import {MovieDetail, TrailerVideo} from '../data/models';
 import {formatDisplayTitle} from '../utils/formatDisplayTitle';
 import {isValidStoryline, sanitizeStoryline} from './detail.parser';
 // @ts-ignore
@@ -22,7 +22,86 @@ function mergeStoryline(
 }
 
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
+const MISSING_TRAILER_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours when trailer is missing
 const TMDB_BASE_URL = 'https://api.tmdb.org/3';
+const INCLUDE_VIDEO_LANGUAGES = 'hi,en,ta,te,ml,kn,mr,gu,pa,bn,null';
+const INDIAN_REGIONAL_ISOS = new Set([
+  'ta',
+  'te',
+  'ml',
+  'kn',
+  'mr',
+  'gu',
+  'pa',
+  'bn',
+]);
+
+export const YOUTUBE_KEY_REGEX = /^[A-Za-z0-9_-]{11}$/;
+
+export function isValidYouTubeKey(key?: string): key is string {
+  return typeof key === 'string' && YOUTUBE_KEY_REGEX.test(key);
+}
+
+export function extractSeasonNumber(title?: string): number | undefined {
+  if (!title) {
+    return undefined;
+  }
+  const match =
+    title.match(/\b(?:Season|S)\s*0*(\d{1,2})\b/i) ||
+    title.match(/\bS0*(\d{1,2})E\d{1,2}\b/i);
+  if (!match) {
+    return undefined;
+  }
+  const num = parseInt(match[1], 10);
+  return Number.isFinite(num) && num >= 1 ? num : undefined;
+}
+
+export function getPrimaryTrailerInfo(
+  movie?: {trailerKey?: string; videos?: TrailerVideo[]} | null,
+): {primaryVideo: TrailerVideo | null; activeTrailerKey?: string} {
+  const primaryVideo = movie?.videos?.[0] ?? null;
+  const activeTrailerKey = movie?.trailerKey || primaryVideo?.key;
+  return {primaryVideo, activeTrailerKey};
+}
+
+const LANGUAGE_NAME_TO_ISO: Record<string, string> = {
+  hindi: 'hi',
+  telugu: 'te',
+  tamil: 'ta',
+  malayalam: 'ml',
+  kannada: 'kn',
+  english: 'en',
+  korean: 'ko',
+  japanese: 'ja',
+  spanish: 'es',
+  french: 'fr',
+  bengali: 'bn',
+  marathi: 'mr',
+  punjabi: 'pa',
+  gujarati: 'gu',
+};
+
+export function extractLanguageCodes(
+  movieLanguage?: string,
+  originalLanguage?: string,
+): string[] {
+  const codes: string[] = [];
+  if (movieLanguage) {
+    const lower = movieLanguage.toLowerCase();
+    for (const [name, iso] of Object.entries(LANGUAGE_NAME_TO_ISO)) {
+      if (lower.includes(name) && !codes.includes(iso)) {
+        codes.push(iso);
+      }
+    }
+  }
+  if (originalLanguage && !codes.includes(originalLanguage.toLowerCase())) {
+    codes.push(originalLanguage.toLowerCase());
+  }
+  if (!codes.includes('en')) {
+    codes.push('en');
+  }
+  return codes;
+}
 
 export interface TmdbVideo {
   id: string;
@@ -31,11 +110,21 @@ export interface TmdbVideo {
   site: string;
   type: string;
   official?: boolean;
+  iso_639_1?: string;
   published_at?: string;
+  seasonNumber?: number;
 }
+
+const JUNK_VIDEO_STRICT_REGEX =
+  /\b(reaction|review|fan[\s-]?made|fan[\s-]?trailer|concept|parody|spoof|deleted\s+scene|scene|clip|song|lyrical|jukebox|audio|behind\s+the\s+scenes|bts|making\s+of|bloopers|interview|featurette|promo|recap|explained|ending\s+explained)\b/i;
+
+const JUNK_VIDEO_RELAXED_REGEX =
+  /\b(reaction|review|fan[\s-]?made|fan[\s-]?trailer|concept|parody|spoof|song|lyrical|jukebox|audio|behind\s+the\s+scenes|bts|making\s+of)\b/i;
 
 export class TmdbService {
   private static instance: TmdbService;
+  private preferredHost: 'api.tmdb.org' | 'api.themoviedb.org' = 'api.tmdb.org';
+  private inFlightEnrichments = new Map<string, Promise<MovieDetail>>();
 
   private constructor() {}
 
@@ -81,14 +170,31 @@ export class TmdbService {
   /**
    * Saves enriched movie details to cache
    */
-  private async setCachedData(movieUrl: string, data: any): Promise<void> {
-    await CacheStorage.saveTmdbCache(movieUrl, data, CACHE_TTL_MS);
+  private async setCachedData(
+    movieUrl: string,
+    data: any,
+    ttlMs: number = CACHE_TTL_MS,
+  ): Promise<void> {
+    await CacheStorage.saveTmdbCache(movieUrl, data, ttlMs);
   }
 
   /**
    * Main entry point to enrich a scraped MovieDetail
    */
   public async enrichMovie(movie: MovieDetail): Promise<MovieDetail> {
+    const cacheKey = movie.url || movie.title;
+    const existing = this.inFlightEnrichments.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+    const promise = this.enrichMovieInternal(movie).finally(() => {
+      this.inFlightEnrichments.delete(cacheKey);
+    });
+    this.inFlightEnrichments.set(cacheKey, promise);
+    return promise;
+  }
+
+  private async enrichMovieInternal(movie: MovieDetail): Promise<MovieDetail> {
     const apiKey = await this.getApiKey();
     if (!apiKey) {
       console.info(
@@ -106,9 +212,15 @@ export class TmdbService {
         cached.overview,
         movie.title,
       );
+      const cachedHasTrailer = Boolean(
+        cached.trailerKey || (Array.isArray(cached.videos) && cached.videos.length > 0),
+      );
       return {
         ...movie,
         ...cached,
+        ...(!cachedHasTrailer && (movie.trailerKey || movie.videos?.length)
+          ? {trailerKey: movie.trailerKey, videos: movie.videos}
+          : {}),
         storyline: mergedStoryline,
       };
     }
@@ -129,10 +241,17 @@ export class TmdbService {
 
       const tmdbId = matchResult.id;
       const mediaType = matchResult.type;
+      const seasonNumber =
+        mediaType === 'tv' ? extractSeasonNumber(movie.title) : undefined;
 
       console.info('[TMDB Debug] Before getTmdbDetails()');
       console.info(`Fetching TMDB full details for ID: ${tmdbId} (${mediaType})...`);
-      const details = await this.getTmdbDetails(tmdbId, mediaType, apiKey);
+      const details = await this.getTmdbDetails(
+        tmdbId,
+        mediaType,
+        apiKey,
+        seasonNumber,
+      );
       console.info('[TMDB Debug] After getTmdbDetails()');
       if (!details) {
         return movie;
@@ -140,7 +259,10 @@ export class TmdbService {
 
       // Extract details
       const backdropUrl = details.backdrop_path
-        ? `https://image.tmdb.org/t/p/w780${details.backdrop_path}`
+        ? `https://image.tmdb.org/t/p/w1280${details.backdrop_path}`
+        : undefined;
+      const posterUrl = details.poster_path
+        ? `https://image.tmdb.org/t/p/w780${details.poster_path}`
         : undefined;
       const logoUrl = this.extractLogoUrl(details.images?.logos);
       const runtime = mediaType === 'movie'
@@ -181,7 +303,7 @@ export class TmdbService {
         'Producer',
         'Music',
       ];
-      const enrichedCrew = details.credits?.crew
+      let enrichedCrew = details.credits?.crew
         ? details.credits.crew
             .filter((person: any) => crewJobs.includes(person.job))
             .map((person: any) => ({
@@ -190,14 +312,43 @@ export class TmdbService {
             }))
             .slice(0, 8)
         : [];
+      if (
+        enrichedCrew.length === 0 &&
+        mediaType === 'tv' &&
+        Array.isArray(details.created_by) &&
+        details.created_by.length > 0
+      ) {
+        enrichedCrew = details.created_by
+          .filter((person: any) => person?.name)
+          .map((person: any) => ({
+            name: person.name,
+            job: 'Creator',
+          }))
+          .slice(0, 8);
+      }
 
       const overview = details.overview || undefined;
       const rating = details.vote_average || undefined;
-      const trailerKey = this.extractTrailerKey(details.videos?.results);
+      const preferredLanguages = extractLanguageCodes(
+        movie.language,
+        details.original_language,
+      );
+      const tmdbVideos = this.normalizeVideos(
+        details.videos?.results,
+        preferredLanguages,
+        seasonNumber,
+      );
+      const scrapedVideos = (movie.videos || []).filter(
+        v => isValidYouTubeKey(v.key) && !tmdbVideos.some(tv => tv.key === v.key),
+      );
+      const videos = [...tmdbVideos, ...scrapedVideos];
+      const trailerKey = videos[0]?.key || movie.trailerKey;
 
       const enrichedFields = {
+        videoSchemaVersion: CacheStorage.VIDEO_SCHEMA_VERSION,
         tmdbId: String(tmdbId),
         backdropUrl,
+        ...(posterUrl ? { imageUrl: posterUrl } : {}),
         logoUrl,
         runtime,
         certification,
@@ -211,13 +362,15 @@ export class TmdbService {
         overview,
         rating,
         trailerKey,
+        videos,
       };
 
       // Prefetch images in background
       this.prefetchEnrichedImages(backdropUrl, logoUrl, enrichedCast);
 
-      // Update Cache
-      await this.setCachedData(movie.url, enrichedFields);
+      // Update Cache (shorter TTL when trailer is missing so new releases pick up trailers sooner)
+      const cacheTtl = trailerKey ? CACHE_TTL_MS : MISSING_TRAILER_CACHE_TTL_MS;
+      await this.setCachedData(movie.url, enrichedFields, cacheTtl);
 
       console.info('[TMDB Debug] Before returning from enrichMovie()');
       const mergedStoryline = mergeStoryline(
@@ -246,15 +399,26 @@ export class TmdbService {
     const rawClean = formatDisplayTitle(movie.title);
     const yearMatch = rawClean.match(/\((\d{4})\)/);
     const year = yearMatch ? yearMatch[1] : undefined;
-    const cleanTitle = rawClean.replace(/\(\d{4}\)/, '').trim();
+    const cleanTitle = rawClean.replace(/\(\d{4}\)/g, '').trim();
 
-    const tvShowMatch = cleanTitle.match(/(.*)\s+(Season\s+\d+|Complete|Series|Show|Episode\s+\d+)/i);
-    const isTvMarker = /(Season|Complete|Series|Show|Episode)/i.test(cleanTitle);
-    
-    let queryTitle = cleanTitle;
-    if (tvShowMatch && tvShowMatch[1]) {
-      queryTitle = tvShowMatch[1].trim();
-    }
+    const isTvMarker =
+      /(?:\b(?:Season|Complete|Series|Show|Episode)\b|\bS\d{1,2}(?:E\d{1,2})?\b)/i.test(
+        cleanTitle,
+      );
+
+    // Strip both parenthesized markers like "(Season 2)" / "(S02)" and trailing markers like "Season 2"
+    const queryTitle = cleanTitle
+      .replace(
+        /\(\s*(?:Season\s*\d*[^)]*|S\s*\d+[^)]*|Complete[^)]*|Series[^)]*|Episode\s*\d*[^)]*)\)/gi,
+        ' ',
+      )
+      .replace(
+        /(?:\s*[-–—:|]\s*|\s+)(?:Season\s+\d+.*|S\d{1,2}(?:E\d{1,2})?\b.*|Complete\b.*|Series\b.*|Show\b.*|Episode\s+\d+.*)$/i,
+        '',
+      )
+      .replace(/\s+/g, ' ')
+      .replace(/[\s\-–—:|]+$/g, '')
+      .trim();
 
     if (!queryTitle) {
       return null;
@@ -262,18 +426,26 @@ export class TmdbService {
 
     const trySearch = async (type: 'movie' | 'tv'): Promise<{id: number; type: 'movie' | 'tv'; confidence: number} | null> => {
       try {
-        let searchUrl = `${TMDB_BASE_URL}/search/${type}?api_key=${apiKey}&query=${encodeURIComponent(
-          queryTitle,
-        )}`;
-        if (year) {
-          if (type === 'movie') {
-            searchUrl += `&year=${year}`;
-          } else {
-            searchUrl += `&first_air_date_year=${year}`;
+        const buildSearchUrl = (includeYear: boolean) => {
+          let url = `${TMDB_BASE_URL}/search/${type}?api_key=${apiKey}&query=${encodeURIComponent(
+            queryTitle,
+          )}`;
+          if (includeYear && year) {
+            url +=
+              type === 'movie'
+                ? `&year=${year}`
+                : `&first_air_date_year=${year}`;
           }
+          return url;
+        };
+
+        let data = await this.testFetch(buildSearchUrl(true));
+        let results = data.results || [];
+        // Season posts often carry the new season's year rather than the series premiere year
+        if (results.length === 0 && year && type === 'tv') {
+          data = await this.testFetch(buildSearchUrl(false));
+          results = data.results || [];
         }
-        const data = await this.testFetch(searchUrl);
-        const results = data.results || [];
         if (results.length === 0) {
           return null;
         }
@@ -335,54 +507,235 @@ export class TmdbService {
     tmdbId: number,
     type: 'movie' | 'tv',
     apiKey: string,
+    seasonNumber?: number,
   ): Promise<any | null> {
     try {
-      const appendParams = type === 'movie' ? 'videos,credits,images,release_dates' : 'videos,credits,images,content_ratings';
-      const url = `${TMDB_BASE_URL}/${type}/${tmdbId}?api_key=${apiKey}&append_to_response=${appendParams}`;
-      const data = await this.testFetch(url);
+      const appendParams =
+        type === 'movie'
+          ? 'videos,credits,images,release_dates'
+          : 'videos,credits,images,content_ratings';
+      const detailsUrl = `${TMDB_BASE_URL}/${type}/${tmdbId}?api_key=${apiKey}&append_to_response=${appendParams}&include_video_language=${INCLUDE_VIDEO_LANGUAGES}`;
+
+      let data: any = null;
+      let seasonResults: TmdbVideo[] = [];
+
+      if (type === 'tv' && seasonNumber && seasonNumber >= 1) {
+        const seasonUrl = `${TMDB_BASE_URL}/tv/${tmdbId}/season/${seasonNumber}/videos?api_key=${apiKey}&include_video_language=${INCLUDE_VIDEO_LANGUAGES}`;
+        const [detailsOutcome, seasonOutcome] = await Promise.allSettled([
+          this.testFetch(detailsUrl),
+          this.testFetch(seasonUrl),
+        ]);
+        if (detailsOutcome.status === 'fulfilled') {
+          data = detailsOutcome.value;
+        }
+        if (
+          seasonOutcome.status === 'fulfilled' &&
+          Array.isArray(seasonOutcome.value?.results)
+        ) {
+          seasonResults = seasonOutcome.value.results.map((v: TmdbVideo) => ({
+            ...v,
+            seasonNumber,
+          }));
+        }
+      } else {
+        data = await this.testFetch(detailsUrl);
+      }
+
+      if (!data) {
+        return null;
+      }
+
+      let mergedVideos: TmdbVideo[] = [
+        ...seasonResults,
+        ...(Array.isArray(data.videos?.results) ? data.videos.results : []),
+      ];
+
+      if (mergedVideos.length === 0) {
+        try {
+          const unfilteredUrl = `${TMDB_BASE_URL}/${type}/${tmdbId}/videos?api_key=${apiKey}`;
+          const fallbackData = await this.testFetch(unfilteredUrl);
+          if (Array.isArray(fallbackData?.results)) {
+            mergedVideos = fallbackData.results;
+          }
+        } catch {
+          // Ignore fallback videos failure
+        }
+      }
+
+      data.videos = {
+        ...(data.videos || {}),
+        results: mergedVideos,
+      };
       return data;
-    } catch (e) {
-      console.warn(`Failed to retrieve full TMDB ${type} details`, e);
+    } catch (e: any) {
+      if (e?.name === 'AbortError') {
+        console.info(`TMDB ${type} details request timed out`);
+      } else {
+        console.warn(`Failed to retrieve full TMDB ${type} details`, e);
+      }
     }
     return null;
   }
 
-  public extractTrailerKey(videos?: TmdbVideo[]): string | undefined {
+  public normalizeVideos(
+    videos?: TmdbVideo[],
+    preferredLanguages: string[] = ['hi', 'en'],
+    targetSeason?: number,
+  ): TrailerVideo[] {
     if (!videos || !Array.isArray(videos) || videos.length === 0) {
-      return undefined;
+      return [];
     }
-    // 1. Official YouTube Trailer
-    const officialTrailer = videos.find(
-      v => v.site === 'YouTube' && v.type === 'Trailer' && v.official && v.key,
+
+    const validYouTube = videos.filter(
+      v => v.site === 'YouTube' && isValidYouTubeKey(v.key),
     );
-    if (officialTrailer) {
-      return officialTrailer.key;
+    if (validYouTube.length === 0) {
+      return [];
     }
-    // 2. Any YouTube Trailer
-    const anyTrailer = videos.find(
-      v => v.site === 'YouTube' && v.type === 'Trailer' && v.key,
+
+    // 3-tier filtering: strict (Trailer/Teaser, no junk) -> relaxed (allow Promo, drop obvious junk) -> unfiltered
+    let filtered = validYouTube.filter(v => {
+      const typeLower = (v.type || '').toLowerCase();
+      return (
+        (typeLower === 'trailer' || typeLower === 'teaser') &&
+        !JUNK_VIDEO_STRICT_REGEX.test(v.name || '')
+      );
+    });
+
+    if (filtered.length === 0) {
+      filtered = validYouTube.filter(v => {
+        const typeLower = (v.type || '').toLowerCase();
+        return (
+          (typeLower === 'trailer' ||
+            typeLower === 'teaser' ||
+            typeLower === 'promo') &&
+          !JUNK_VIDEO_RELAXED_REGEX.test(v.name || '')
+        );
+      });
+    }
+
+    if (filtered.length === 0) {
+      filtered = validYouTube;
+    }
+
+    const dedupedMap = new Map<string, TmdbVideo>();
+    for (const v of filtered) {
+      const existing = dedupedMap.get(v.key);
+      if (
+        !existing ||
+        (targetSeason !== undefined &&
+          v.seasonNumber === targetSeason &&
+          existing.seasonNumber !== targetSeason)
+      ) {
+        dedupedMap.set(v.key, v);
+      }
+    }
+
+    const normalizedPrefs = preferredLanguages.map(l => l.toLowerCase());
+    const preferredRegional = normalizedPrefs.filter(
+      l => l !== 'hi' && l !== 'en',
     );
-    if (anyTrailer) {
-      return anyTrailer.key;
-    }
-    // 3. YouTube Teaser
-    const teaser = videos.find(
-      v => v.site === 'YouTube' && v.type === 'Teaser' && v.key,
-    );
-    if (teaser) {
-      return teaser.key;
-    }
-    // 4. Any YouTube Video
-    const anyYt = videos.find(v => v.site === 'YouTube' && v.key);
-    return anyYt?.key;
+
+    const getPriorityTier = (v: TmdbVideo): number => {
+      const type = (v.type || '').toLowerCase();
+      const iso = (v.iso_639_1 || '').toLowerCase();
+      const name = v.name || '';
+      const isTrailer = type === 'trailer';
+      const isTeaser = type === 'teaser';
+      const isOfficial =
+        Boolean(v.official) || /\bofficial\s+(?:trailer|teaser)\b/i.test(name);
+      const isHindi = iso === 'hi' || /\bhindi\b/i.test(name);
+      const isRegional =
+        preferredRegional.includes(iso) || INDIAN_REGIONAL_ISOS.has(iso);
+      const isEnglish = iso === 'en';
+
+      if (isTrailer) {
+        if (isHindi && isOfficial) return 1;
+        if (isHindi) return 2;
+        if (isRegional && isOfficial) return 3;
+        if (isRegional) return 4;
+        if (isEnglish && isOfficial) return 5;
+        if (isEnglish) return 6;
+        return 7;
+      }
+
+      if (isTeaser) {
+        if (isHindi && isOfficial) return 8;
+        if (isHindi) return 9;
+        if (isRegional && isOfficial) return 10;
+        if (isRegional) return 11;
+        if (isEnglish && isOfficial) return 12;
+        if (isEnglish) return 13;
+        return 14;
+      }
+
+      return 15;
+    };
+
+    const sorted = Array.from(dedupedMap.values())
+      .sort((a, b) => {
+        const tierDiff = getPriorityTier(a) - getPriorityTier(b);
+        if (tierDiff !== 0) return tierDiff;
+
+        if (targetSeason !== undefined) {
+          const aMatch = a.seasonNumber === targetSeason ? 0 : 1;
+          const bMatch = b.seasonNumber === targetSeason ? 0 : 1;
+          if (aMatch !== bMatch) return aMatch - bMatch;
+        }
+
+        const officialDiff = (b.official ? 1 : 0) - (a.official ? 1 : 0);
+        if (officialDiff !== 0) return officialDiff;
+
+        const nameOfficialA = /\bofficial\b/i.test(a.name || '') ? 1 : 0;
+        const nameOfficialB = /\bofficial\b/i.test(b.name || '') ? 1 : 0;
+        if (nameOfficialB !== nameOfficialA) {
+          return nameOfficialB - nameOfficialA;
+        }
+
+        const timeA = a.published_at ? Date.parse(a.published_at) || 0 : 0;
+        const timeB = b.published_at ? Date.parse(b.published_at) || 0 : 0;
+        return timeB - timeA;
+      })
+      .map(v => ({
+        key: v.key,
+        name: (v.name || '').trim() || v.type || 'Trailer',
+        type: v.type || 'Video',
+        official: Boolean(v.official),
+        language: v.iso_639_1 || undefined,
+        publishedAt: v.published_at || undefined,
+        ...(v.seasonNumber !== undefined ? {seasonNumber: v.seasonNumber} : {}),
+        source: 'tmdb' as const,
+      }));
+
+    // Deduplicate identical re-uploads that share the same title, type, language, and season
+    const seenSignatures = new Set<string>();
+    return sorted.filter(v => {
+      const sig = `${v.name.toLowerCase().trim()}|${v.type.toLowerCase()}|${(v.language || '').toLowerCase()}|${v.seasonNumber ?? ''}`;
+      if (seenSignatures.has(sig)) {
+        return false;
+      }
+      seenSignatures.add(sig);
+      return true;
+    });
+  }
+
+  public extractTrailerKey(
+    videos?: TmdbVideo[],
+    preferredLanguages: string[] = ['en'],
+    targetSeason?: number,
+  ): string | undefined {
+    return this.normalizeVideos(videos, preferredLanguages, targetSeason)[0]?.key;
   }
 
   private extractLogoUrl(logos?: any[]): string | undefined {
     if (!logos || logos.length === 0) {
       return undefined;
     }
-    const enLogo = logos.find((l: any) => l.iso_639_1 === 'en');
-    const selectedLogo = enLogo || logos[0];
+    const enLogo = logos.find((l: any) => l.iso_639_1 === 'en' && l.file_path);
+    const selectedLogo = enLogo || logos.find((l: any) => l.file_path);
+    if (!selectedLogo?.file_path) {
+      return undefined;
+    }
     return `https://image.tmdb.org/t/p/w300${selectedLogo.file_path}`;
   }
 
@@ -435,7 +788,8 @@ export class TmdbService {
   }
 
   private async testFetch(url: string): Promise<any> {
-    let targetUrl = url;
+    let targetUrl = url.replace('api.tmdb.org', this.preferredHost);
+    const timeoutMs = 10000;
     try {
       const isConfigured = !!(await this.getApiKey());
       console.info(`[TMDB Log] Fetch Request. TMDb configuration available: ${isConfigured}`);
@@ -443,7 +797,7 @@ export class TmdbService {
       let response;
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3000); // 3-second timeout
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
         response = await fetch(targetUrl, {
           headers: {
@@ -453,12 +807,22 @@ export class TmdbService {
         });
         clearTimeout(timeoutId);
       } catch (fetchErr: any) {
-        if (targetUrl.includes('api.themoviedb.org')) {
-          console.warn('[TMDB Log] Primary TMDB domain failed. Retrying with fallback domain api.tmdb.org...');
-          targetUrl = targetUrl.replace('api.themoviedb.org', 'api.tmdb.org');
-          
+        const fallbackHost =
+          this.preferredHost === 'api.tmdb.org'
+            ? 'api.themoviedb.org'
+            : 'api.tmdb.org';
+        const fallbackUrl = targetUrl.includes(this.preferredHost)
+          ? targetUrl.replace(this.preferredHost, fallbackHost)
+          : null;
+
+        if (fallbackUrl) {
+          console.info(
+            `[TMDB Log] Primary TMDB request failed. Retrying with fallback host...`,
+          );
+          targetUrl = fallbackUrl;
+
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 5000); // 5-second timeout for fallback
+          const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
           response = await fetch(targetUrl, {
             headers: {
@@ -467,6 +831,9 @@ export class TmdbService {
             signal: controller.signal,
           });
           clearTimeout(timeoutId);
+          if (response.ok) {
+            this.preferredHost = fallbackHost;
+          }
         } else {
           throw fetchErr;
         }
@@ -480,10 +847,17 @@ export class TmdbService {
       const data = await response.json();
       return data;
     } catch (e: any) {
-      console.warn(`[TMDB Log] Fetch Network Request Failed`, {
-        message: e.message,
-        name: e.name,
-      });
+      if (e?.name === 'AbortError') {
+        console.info(`[TMDB Log] Fetch Request Timed Out`, {
+          message: e.message,
+          name: e.name,
+        });
+      } else {
+        console.warn(`[TMDB Log] Fetch Network Request Failed`, {
+          message: e.message,
+          name: e.name,
+        });
+      }
       throw e;
     }
   }

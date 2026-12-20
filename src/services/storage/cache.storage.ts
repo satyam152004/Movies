@@ -18,6 +18,7 @@ export class CacheStorage {
   private static readonly SEARCH_RECENTS_KEY = '@search_recents';
   private static readonly DISCOVERED_URL_KEY = '@hdhub4u_discovered_url';
   private static readonly TMDB_PREFIX = 'movie_enrichment_';
+  public static readonly VIDEO_SCHEMA_VERSION = 2;
 
   public static async getCatalogCache(): Promise<CatalogCache | null> {
     try {
@@ -54,6 +55,15 @@ export class CacheStorage {
       if (raw) {
         const cached: TmdbCacheObject = JSON.parse(raw);
         if (cached.expiresAt && Date.now() < cached.expiresAt) {
+          // Only apply videoSchemaVersion check to movie_enrichment_ entries (not trending/discover lists)
+          if (
+            cached.data &&
+            !Array.isArray(cached.data) &&
+            typeof cached.data === 'object' &&
+            cached.data.videoSchemaVersion !== this.VIDEO_SCHEMA_VERSION
+          ) {
+            return null;
+          }
           return cached.data;
         }
       }

@@ -1,113 +1,146 @@
-import React, {useEffect, useRef} from 'react';
-import {View, StyleSheet, Animated} from 'react-native';
-import {movieTheme} from './theme';
+import React from 'react';
+import {View, StyleSheet, ScrollView} from 'react-native';
+import {colors, layout, radius, shadows, spacing} from '../../theme';
+import {BackButton} from '../navigation/BackButton';
+import {
+  SkeletonProvider,
+  SkeletonBone,
+  RowCarouselSkeleton,
+} from '../feedback/Skeletons';
 
-export const MovieSkeleton: React.FC = () => {
-  const shimmerAnim = useRef(new Animated.Value(0.3)).current;
+interface MovieSkeletonProps {
+  onBack?: () => void;
+}
 
-  useEffect(() => {
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(shimmerAnim, {
-          toValue: 0.7,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(shimmerAnim, {
-          toValue: 0.3,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-      ]),
-    ).start();
-  }, [shimmerAnim]);
-
-  const style = {opacity: shimmerAnim};
+export const MovieSkeleton: React.FC<MovieSkeletonProps> = ({onBack}) => {
+  const safeTop = layout.getTopSafeArea();
 
   return (
     <View style={styles.container}>
-      {/* Hero Header Skeleton */}
-      <Animated.View style={[styles.heroSkeleton, style]}>
-        <View style={styles.headerButtons}>
-          <View style={styles.circleBtn} />
-          <View style={styles.row}>
-            <View style={styles.circleBtn} />
-            <View style={styles.circleBtn} />
-            <View style={styles.circleBtn} />
-          </View>
-        </View>
-      </Animated.View>
+      <ScrollView
+        style={styles.container}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}>
+        <SkeletonProvider accessibilityLabel="Loading movie details">
+          {/* Hero Backdrop Bone */}
+          <SkeletonBone width="100%" height={380} borderRadius={0} />
 
-      {/* Content wrapper */}
-      <View style={styles.content}>
-        {/* Info & Floating Poster Section */}
-        <View style={styles.floatingHeader}>
-          <Animated.View style={[styles.posterSkeleton, style]} />
-          <View style={styles.titleMetaSkeleton}>
-            <Animated.View style={[styles.titleLine, style]} />
-            <Animated.View style={[styles.metaRow, style]} />
-          </View>
-        </View>
-
-        {/* Action Buttons Skeleton */}
-        <View style={styles.actionsSkeleton}>
-          <Animated.View style={[styles.largeButton, style]} />
-          <Animated.View
-            style={[
-              styles.largeButton,
-              {backgroundColor: 'rgba(139, 92, 246, 0.2)'},
-              style,
-            ]}
-          />
-          <View style={styles.smallButtonsRow}>
-            <Animated.View style={[styles.smallButton, style]} />
-            <Animated.View style={[styles.smallButton, style]} />
-            <Animated.View style={[styles.smallButton, style]} />
-          </View>
-        </View>
-
-        {/* Story Section */}
-        <View style={styles.section}>
-          <Animated.View style={[styles.sectionTitle, style]} />
-          <Animated.View style={[styles.textLine, {width: '100%'}, style]} />
-          <Animated.View style={[styles.textLine, {width: '95%'}, style]} />
-          <Animated.View style={[styles.textLine, {width: '60%'}, style]} />
-        </View>
-
-        {/* Cast Section */}
-        <View style={styles.section}>
-          <Animated.View style={[styles.sectionTitle, {width: 80}, style]} />
-          <View style={styles.horizontalRow}>
-            {[1, 2, 3, 4].map(i => (
-              <View key={i} style={styles.castCard}>
-                <Animated.View style={[styles.castAvatar, style]} />
-                <Animated.View
-                  style={[
-                    styles.textLine,
-                    {width: 50, height: 10, marginTop: 8},
-                    style,
-                  ]}
-                />
-                <Animated.View
-                  style={[
-                    styles.textLine,
-                    {width: 40, height: 8, marginTop: 4},
-                    style,
-                  ]}
+          {/* Floating Poster + Title/Meta */}
+          <View style={styles.content}>
+            <View style={styles.heroContentRow}>
+              <View style={styles.posterShadowWrap}>
+                <SkeletonBone
+                  width={110}
+                  height={165}
+                  borderRadius={radius.cardControl}
                 />
               </View>
-            ))}
-          </View>
-        </View>
+              <View style={styles.titleMetaCol}>
+                <SkeletonBone width="92%" height={22} borderRadius={6} />
+                <SkeletonBone width="65%" height={22} borderRadius={6} />
+                <SkeletonBone width="55%" height={13} borderRadius={4} />
+                <SkeletonBone width="48%" height={12} borderRadius={4} />
+              </View>
+            </View>
 
-        {/* Downloads Section */}
-        <View style={styles.section}>
-          <Animated.View style={[styles.sectionTitle, {width: 180}, style]} />
-          <View style={styles.downloadsRow}>
-            {[1, 2].map(i => (
-              <Animated.View key={i} style={[styles.downloadCard, style]} />
-            ))}
+            {/* Metadata Pills Row */}
+            <View style={styles.metaPillsRow}>
+              <SkeletonBone width={76} height={26} borderRadius={radius.sm} />
+              <SkeletonBone width={84} height={26} borderRadius={radius.sm} />
+              <SkeletonBone width={56} height={26} borderRadius={radius.sm} />
+              <SkeletonBone width={52} height={26} borderRadius={radius.sm} />
+            </View>
+
+            {/* Storyline Section */}
+            <View style={styles.section}>
+              <SkeletonBone
+                width={90}
+                height={18}
+                borderRadius={4}
+                style={styles.sectionHeading}
+              />
+              <SkeletonBone width="100%" height={13} borderRadius={4} />
+              <SkeletonBone width="94%" height={13} borderRadius={4} />
+              <SkeletonBone width="68%" height={13} borderRadius={4} />
+              <SkeletonBone
+                width={84}
+                height={14}
+                borderRadius={4}
+                style={styles.readMoreBone}
+              />
+            </View>
+
+            {/* Single 4-Column MovieActionButtons Row */}
+            <View style={styles.actionsRow}>
+              {[1, 2, 3, 4].map(idx => (
+                <SkeletonBone
+                  key={idx}
+                  height={64}
+                  borderRadius={radius.md}
+                  style={styles.actionItem}
+                />
+              ))}
+            </View>
+
+            {/* Cast Section */}
+            <View style={styles.section}>
+              <SkeletonBone
+                width={64}
+                height={18}
+                borderRadius={4}
+                style={styles.sectionHeading}
+              />
+              <View style={styles.castRow}>
+                {[1, 2, 3, 4, 5].map(idx => (
+                  <View key={idx} style={styles.castCard}>
+                    <SkeletonBone width={60} height={60} borderRadius={30} />
+                    <SkeletonBone
+                      width={54}
+                      height={10}
+                      borderRadius={4}
+                      style={styles.castName}
+                    />
+                    <SkeletonBone
+                      width={40}
+                      height={8}
+                      borderRadius={4}
+                      style={styles.castRole}
+                    />
+                  </View>
+                ))}
+              </View>
+            </View>
+
+            {/* Downloads Section */}
+            <View style={styles.section}>
+              <SkeletonBone
+                width={140}
+                height={18}
+                borderRadius={4}
+                style={styles.sectionHeading}
+              />
+              <View style={styles.downloadsList}>
+                <SkeletonBone width="100%" height={64} borderRadius={radius.card} />
+                <SkeletonBone width="100%" height={64} borderRadius={radius.card} />
+              </View>
+            </View>
           </View>
+
+          {/* Recommendations Row */}
+          <RowCarouselSkeleton count={3} />
+        </SkeletonProvider>
+      </ScrollView>
+
+      {/* Interactive Top Header Overlay */}
+      <View style={[styles.floatingHeader, {paddingTop: safeTop}]}>
+        {onBack ? (
+          <BackButton onPress={onBack} color={colors.textPrimary} />
+        ) : (
+          <View style={styles.headerCirclePlaceholder} />
+        )}
+        <View style={styles.headerRight}>
+          <View style={styles.headerCircleBone} />
+          <View style={styles.headerCircleBone} />
         </View>
       </View>
     </View>
@@ -117,104 +150,82 @@ export const MovieSkeleton: React.FC = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: movieTheme.colors.background,
+    backgroundColor: colors.bgApp,
   },
-  heroSkeleton: {
-    height: 380,
-    backgroundColor: '#1E1E24',
-    justifyContent: 'flex-start',
+  scrollContent: {
+    paddingBottom: layout.bottomBarClearance,
   },
-  headerButtons: {
+  floatingHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: spacing.md,
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 50,
+    zIndex: 20,
   },
-  circleBtn: {
+  headerRight: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  headerCirclePlaceholder: {
+    width: 40,
+    height: 40,
+  },
+  headerCircleBone: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    marginLeft: 8,
-  },
-  row: {
-    flexDirection: 'row',
+    backgroundColor: colors.bgSurface,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
   },
   content: {
-    paddingHorizontal: 16,
+    paddingHorizontal: spacing.md,
     marginTop: -80,
   },
-  floatingHeader: {
+  heroContentRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
   },
-  posterSkeleton: {
-    width: 120,
-    height: 180,
-    borderRadius: movieTheme.radius.lg,
-    backgroundColor: '#2A2A35',
-    shadowColor: '#000',
-    shadowOffset: {width: 0, height: 4},
-    shadowOpacity: 0.3,
-    shadowRadius: 5,
-    elevation: 6,
+  posterShadowWrap: {
+    borderRadius: radius.cardControl,
+    ...shadows.lg,
   },
-  titleMetaSkeleton: {
+  titleMetaCol: {
     flex: 1,
-    marginLeft: 16,
-    paddingBottom: 10,
+    marginLeft: spacing.md,
+    paddingBottom: 6,
+    gap: 8,
   },
-  titleLine: {
-    height: 28,
-    backgroundColor: '#2A2A35',
-    borderRadius: 6,
-    width: '90%',
-    marginBottom: 10,
-  },
-  metaRow: {
-    height: 18,
-    backgroundColor: '#2A2A35',
-    borderRadius: 4,
-    width: '70%',
-  },
-  actionsSkeleton: {
-    marginVertical: 24,
-    gap: 12,
-  },
-  largeButton: {
-    height: 48,
-    borderRadius: movieTheme.radius.pill,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-  },
-  smallButtonsRow: {
+  metaPillsRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 12,
-    marginTop: 4,
-  },
-  smallButton: {
-    flex: 1,
-    height: 40,
-    borderRadius: movieTheme.radius.md,
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 16,
+    marginBottom: 20,
   },
   section: {
     marginBottom: 24,
+    gap: 8,
   },
-  sectionTitle: {
-    height: 20,
-    backgroundColor: '#2A2A35',
-    borderRadius: 4,
-    width: 120,
-    marginBottom: 14,
+  sectionHeading: {
+    marginBottom: 4,
   },
-  textLine: {
-    height: 14,
-    backgroundColor: '#2A2A35',
-    borderRadius: 4,
-    marginVertical: 4,
+  readMoreBone: {
+    marginTop: 4,
   },
-  horizontalRow: {
+  actionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 24,
+  },
+  actionItem: {
+    flex: 1,
+  },
+  castRow: {
     flexDirection: 'row',
     gap: 12,
   },
@@ -222,18 +233,13 @@ const styles = StyleSheet.create({
     width: 70,
     alignItems: 'center',
   },
-  castAvatar: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#2A2A35',
+  castName: {
+    marginTop: 8,
   },
-  downloadsRow: {
+  castRole: {
+    marginTop: 4,
+  },
+  downloadsList: {
     gap: 10,
-  },
-  downloadCard: {
-    height: 60,
-    borderRadius: movieTheme.radius.md,
-    backgroundColor: '#1E1E24',
   },
 });

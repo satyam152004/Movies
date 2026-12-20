@@ -1,13 +1,14 @@
 import React from 'react';
 import {
   Modal,
-  StatusBar,
   View,
   Text,
-  StyleSheet,
   TouchableOpacity,
+  StyleSheet,
   TouchableWithoutFeedback,
+  StatusBar,
 } from 'react-native';
+import Icon from 'react-native-vector-icons/Ionicons';
 import {colors, radius, spacing, typography} from '../../theme';
 
 interface BottomSheetProps {
@@ -28,29 +29,27 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       visible={visible}
       transparent
       animationType="slide"
-      statusBarTranslucent={true}
-      onRequestClose={onClose}>
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor="rgba(0, 0, 0, 0.8)"
-        translucent={true}
-        animated={true}
-      />
+      onRequestClose={onClose}
+      statusBarTranslucent>
+      <StatusBar backgroundColor={colors.overlay} barStyle="light-content" />
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
             <View style={styles.content}>
-              {/* Drag Handle indicator */}
               <View style={styles.dragHandle} />
 
               {title && (
                 <View style={styles.header}>
-                  <Text style={styles.title}>{title}</Text>
+                  <Text style={styles.title} numberOfLines={1}>
+                    {title}
+                  </Text>
                   <TouchableOpacity
                     onPress={onClose}
                     activeOpacity={0.7}
-                    style={styles.closeBtn}>
-                    <Text style={styles.closeText}>✕</Text>
+                    style={styles.closeBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close sheet">
+                    <Icon name="close" size={20} color={colors.textMeta} />
                   </TouchableOpacity>
                 </View>
               )}
@@ -67,22 +66,22 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(9, 9, 11, 0.75)',
+    backgroundColor: colors.scrimDark,
     justifyContent: 'flex-end',
   },
   content: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.bgSurface,
     borderTopLeftRadius: radius.large,
     borderTopRightRadius: radius.large,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderSubtle,
     paddingTop: spacing.xs,
     paddingBottom: spacing.xl,
   },
   dragHandle: {
     width: 40,
     height: 4,
-    backgroundColor: colors.elevated,
+    backgroundColor: colors.borderSubtle,
     borderRadius: 2,
     alignSelf: 'center',
     marginVertical: spacing.sm,
@@ -94,23 +93,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.borderSubtle,
   },
   title: {
-    ...typography.tokens.bodyMedium,
-
+    ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    
-    fontWeight: typography.weights.bold,
+    flex: 1,
+    paddingRight: spacing.sm,
   },
   closeBtn: {
-    padding: 6,
-  },
-  closeText: {
-    ...typography.tokens.caption,
-
-    color: colors.textMuted,
-    
+    width: 44,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: -10,
   },
   body: {
     padding: spacing.md,

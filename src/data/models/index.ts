@@ -18,6 +18,17 @@ export interface DownloadLink {
   type: 'download' | 'watch' | 'unknown';
 }
 
+export interface TrailerVideo {
+  key: string;
+  name: string;
+  type: string;
+  official?: boolean;
+  language?: string;
+  publishedAt?: string;
+  seasonNumber?: number;
+  source?: 'tmdb' | 'scraped';
+}
+
 export interface MovieDetail {
   id?: string;
   title: string;
@@ -48,6 +59,7 @@ export interface MovieDetail {
   enrichmentPending?: boolean;
   rating?: number;
   trailerKey?: string;
+  videos?: TrailerVideo[];
 }
 
 export type DownloadStatus =

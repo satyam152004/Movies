@@ -72,10 +72,17 @@ export class ScraperService {
       onCompleted: (result: ScraperSessionResult | null, error?: any) => void,
     ) => void)
     | null = null;
+  private webViewCancelHandler: (() => void) | null = null;
 
   private cachedStackDetect: {
     [key: string]: { stack: string; isStatic: boolean };
   } = {};
+
+  private dynamicHostCache = new Map<string, number>();
+  private resolutionCache = new Map<string, { data: any; expiresAt: number }>();
+
+  private static readonly DYNAMIC_HOST_TTL_MS = 15 * 60 * 1000;
+  private static readonly RESOLUTION_CACHE_TTL_MS = 3 * 60 * 1000;
 
   private constructor() { }
 
@@ -84,6 +91,10 @@ export class ScraperService {
       ScraperService.instance = new ScraperService();
     }
     return ScraperService.instance;
+  }
+
+  public clearResolutionCache(): void {
+    this.resolutionCache.clear();
   }
 
   public onResolutionProgress(
@@ -146,8 +157,18 @@ export class ScraperService {
         error?: string,
       ) => void,
     ) => void,
+    cancelHandler?: () => void,
   ) {
     this.webViewTrigger = trigger;
+    this.webViewCancelHandler = cancelHandler || null;
+  }
+
+  public cancelActiveWebViewSession(): void {
+    try {
+      this.webViewCancelHandler?.();
+    } catch (e) {
+      console.warn('[ScraperService] Error cancelling WebView session:', e);
+    }
   }
 
   /**
@@ -370,6 +391,7 @@ export class ScraperService {
     url: string,
     retries = 3,
     delay = 2000,
+    timeoutMs = 10000,
   ): Promise<string> {
     const userAgent =
       USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
@@ -389,7 +411,7 @@ export class ScraperService {
             'Accept-Language': 'en-US,en;q=0.9',
             Referer: 'https://www.google.com/',
           },
-          timeout: 10000,
+          timeout: timeoutMs,
         });
         return response.data;
       } catch (err: any) {
@@ -575,6 +597,122 @@ export class ScraperService {
     return movie;
   }
 
+  private isMediatorHost(url: string): boolean {
+    const lowerUrl = url.toLowerCase();
+    return (
+      lowerUrl.includes('inventoryidea') ||
+      lowerUrl.includes('gadgetsweb') ||
+      lowerUrl.includes('homelane') ||
+      lowerUrl.includes('greenmountmotors') ||
+      lowerUrl.includes('greenmotors') ||
+      lowerUrl.includes('mediator')
+    );
+  }
+
+  private shouldPreferWebView(url: string): boolean {
+    if (this.isMediatorHost(url)) {
+      return true;
+    }
+    const host = getUrlHostname(url);
+    if (!host) {
+      return false;
+    }
+    const expiresAt = this.dynamicHostCache.get(host);
+    if (expiresAt && Date.now() < expiresAt) {
+      return true;
+    }
+    if (expiresAt) {
+      this.dynamicHostCache.delete(host);
+    }
+    return false;
+  }
+
+  private markDynamicHost(url: string): void {
+    const host = getUrlHostname(url);
+    if (host) {
+      this.dynamicHostCache.set(
+        host,
+        Date.now() + ScraperService.DYNAMIC_HOST_TTL_MS,
+      );
+    }
+  }
+
+  private getResolutionCache<T>(key: string): T | null {
+    const entry = this.resolutionCache.get(key);
+    if (!entry) {
+      return null;
+    }
+    if (Date.now() >= entry.expiresAt) {
+      this.resolutionCache.delete(key);
+      return null;
+    }
+    return entry.data as T;
+  }
+
+  private setResolutionCache<T>(key: string, data: T): void {
+    this.resolutionCache.set(key, {
+      data,
+      expiresAt: Date.now() + ScraperService.RESOLUTION_CACHE_TTL_MS,
+    });
+  }
+
+  /**
+   * Resolves a URL instantly without network calls when it is already a direct file
+   * or supports a deterministic direct-API rewrite (e.g. PixelDrain).
+   */
+  public tryInstantDirectUrl(url: string): string | null {
+    if (!url) {
+      return null;
+    }
+    if (this.isDirectFileUrl(url)) {
+      return url;
+    }
+    if (url.includes('pixeldrain.com') || url.includes('pixeldrain.dev')) {
+      const match = url.match(
+        /(?:pixeldrain\.com|pixeldrain\.dev)\/u\/([a-zA-Z0-9_-]+)/,
+      );
+      if (match) {
+        return `https://pixeldrain.com/api/file/${match[1]}?download`;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Ranks mirror/server candidates so instant and 1-hop fast hosts are tried first.
+   */
+  public prioritizeLinks<T extends { label: string; url: string }>(
+    links: T[],
+  ): T[] {
+    if (!links || links.length <= 1) {
+      return links;
+    }
+    const scoreUrl = (url: string): number => {
+      const lower = (url || '').toLowerCase();
+      if (this.isDirectFileUrl(url)) {
+        return 100;
+      }
+      if (/pixeldrain\.(?:com|dev)\/u\//i.test(lower)) {
+        return 90;
+      }
+      if (/hubcdn|fsl|buzzheavier|bzzhr|fastcloud/i.test(lower)) {
+        return 75;
+      }
+      if (/hubcloud|hubdrive|gdflix|vcloud|gofile/i.test(lower)) {
+        return 60;
+      }
+      if (/hblinks|cryptonewz/i.test(lower)) {
+        return 40;
+      }
+      return 10;
+    };
+
+    return links
+      .map((item, idx) => ({ item, idx, score: scoreUrl(item.url) }))
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map(entry => entry.item);
+  }
+
   /**
    * Scrapes download page mirrors
    */
@@ -597,24 +735,26 @@ export class ScraperService {
       return [{ label: 'Direct Download', url }];
     }
 
-    const lowerUrl = url.toLowerCase();
-    const isMediator =
-      lowerUrl.includes('inventoryidea') ||
-      lowerUrl.includes('gadgetsweb') ||
-      lowerUrl.includes('homelane') ||
-      lowerUrl.includes('mediator');
+    const cacheKey = `mirrors:${url}`;
+    const cached = this.getResolutionCache<{ label: string; url: string }[]>(
+      cacheKey,
+    );
+    if (cached && cached.length > 0) {
+      this.log(`Cache hit for portal mirrors: ${url.substring(0, 50)}`, 'info');
+      return cached;
+    }
+
+    const isMediator = this.isMediatorHost(url);
 
     this.emitResolutionProgress({
       state: 'PREPARING_SOURCE',
-      statusText: isMediator
-        ? 'Checking download source…'
-        : 'Checking download source…',
+      statusText: 'Checking download source…',
     });
 
     let html = '';
     let finalUrl = url;
     let fallbackMirrors: { label: string; url: string }[] = [];
-    const shouldRunDynamic = forceDynamic || isMediator;
+    const shouldRunDynamic = forceDynamic || isMediator || this.shouldPreferWebView(url);
 
     if (shouldRunDynamic) {
       this.emitResolutionProgress({
@@ -646,13 +786,14 @@ export class ScraperService {
         throw webViewErr;
       }
     } else {
-      // First attempt with static axios client (fast)
+      // Single fast static Axios probe (5s) before dynamic WebView fallback
       try {
-        html = await this.fetchHtmlWithRetry(url, 2, 1000);
+        html = await this.fetchHtmlWithRetry(url, 1, 500, 5000);
       } catch (err: any) {
         if (err && err.type === 'HTTP_NOT_FOUND') {
           throw err;
         }
+        this.markDynamicHost(url);
         if (err && err.type === 'PORTAL_ACCESS_DENIED') {
           this.log('Axios portal access unavailable', 'warn');
           this.log('Starting dynamic WebView fallback', 'info');
@@ -707,6 +848,7 @@ export class ScraperService {
 
     // If static parsed zero links, retry dynamic WebView just in case JavaScript rendering is required
     if (mirrors.length === 0 && !shouldRunDynamic) {
+      this.markDynamicHost(url);
       this.log(
         'No mirror links found on static HTML. Retrying with full browser WebView engine...',
         'info',
@@ -746,6 +888,10 @@ export class ScraperService {
       }
     }
 
+    mirrors = this.prioritizeLinks(mirrors);
+    if (mirrors.length > 0) {
+      this.setResolutionCache(cacheKey, mirrors);
+    }
     this.log(`Extracted ${mirrors.length} mirrors from portal.`, 'success');
     return mirrors;
   }
@@ -756,6 +902,7 @@ export class ScraperService {
   public async scrapeDirectDownloadPage(
     url: string,
     forceDynamic = false,
+    staticOnly = false,
   ): Promise<{ label: string; url: string }[]> {
     if (this.isDirectFileUrl(url)) {
       this.log(
@@ -768,11 +915,26 @@ export class ScraperService {
       return [{ label: 'Direct Download', url }];
     }
 
+    const cacheKey = `direct:${url}`;
+    const cached = this.getResolutionCache<{ label: string; url: string }[]>(
+      cacheKey,
+    );
+    if (cached && cached.length > 0) {
+      this.log(`Cache hit for direct links: ${url.substring(0, 50)}`, 'info');
+      return cached;
+    }
+
+    if (staticOnly && this.shouldPreferWebView(url)) {
+      return [];
+    }
+
     let html = '';
     let finalUrl = url;
     let fallbackLinks: { label: string; url: string }[] = [];
+    const shouldRunDynamic =
+      forceDynamic || (!staticOnly && this.shouldPreferWebView(url));
 
-    if (forceDynamic) {
+    if (shouldRunDynamic) {
       try {
         const session = await this.runWebViewScrapeSession(url, 'direct-links');
         html = session.html;
@@ -802,10 +964,14 @@ export class ScraperService {
       }
     } else {
       try {
-        html = await this.fetchHtmlWithRetry(url, 2, 1000);
+        html = await this.fetchHtmlWithRetry(url, 1, 500, 5000);
       } catch (err: any) {
         if (err && err.type === 'HTTP_NOT_FOUND') {
           throw err;
+        }
+        this.markDynamicHost(url);
+        if (staticOnly) {
+          return [];
         }
         if (err && err.type === 'PORTAL_ACCESS_DENIED') {
           this.log('Axios portal access unavailable', 'warn');
@@ -858,7 +1024,11 @@ export class ScraperService {
       directLinks = fallbackLinks;
     }
 
-    if (directLinks.length === 0 && !forceDynamic) {
+    if (directLinks.length === 0 && !shouldRunDynamic) {
+      this.markDynamicHost(url);
+      if (staticOnly) {
+        return [];
+      }
       this.log(
         'No direct links found on static HTML. Retrying with full browser WebView engine...',
         'warn',
@@ -903,6 +1073,10 @@ export class ScraperService {
       }
     }
 
+    directLinks = this.prioritizeLinks(directLinks);
+    if (directLinks.length > 0) {
+      this.setResolutionCache(cacheKey, directLinks);
+    }
     this.log(`Extracted ${directLinks.length} direct links.`, 'success');
     return directLinks;
   }
@@ -913,33 +1087,38 @@ export class ScraperService {
   public async scrapeDirectFileHost(
     url: string,
     forceDynamic = false,
+    staticOnly = false,
   ): Promise<string | null> {
-    if (this.isDirectFileUrl(url)) {
+    const instantUrl = this.tryInstantDirectUrl(url);
+    if (instantUrl) {
       this.log(
-        `Instant Resolution: URL is already a direct file link: ${url.substring(
+        `Instant Resolution: Direct file link resolved: ${instantUrl.substring(
           0,
           45,
         )}...`,
         'success',
       );
-      return url;
+      return instantUrl;
     }
 
-    // Check if we can perform an instant local resolution (e.g. PixelDrain API rewrite)
-    if (url.includes('pixeldrain.com') || url.includes('pixeldrain.dev')) {
-      const match = url.match(
-        /(?:pixeldrain\.com|pixeldrain\.dev)\/u\/([a-zA-Z0-9_-]+)/,
-      );
-      if (match) {
-        return `https://pixeldrain.com/api/file/${match[1]}?download`;
-      }
+    const cacheKey = `host:${url}`;
+    const cached = this.getResolutionCache<string>(cacheKey);
+    if (cached) {
+      this.log(`Cache hit for file host: ${url.substring(0, 50)}`, 'info');
+      return cached;
+    }
+
+    if (staticOnly && this.shouldPreferWebView(url)) {
+      return null;
     }
 
     let html = '';
     let finalUrl = url;
     let fallbackDirect: string | null = null;
+    const shouldRunDynamic =
+      forceDynamic || (!staticOnly && this.shouldPreferWebView(url));
 
-    if (forceDynamic) {
+    if (shouldRunDynamic) {
       try {
         const session = await this.runWebViewScrapeSession(url, 'direct-file');
         html = session.html;
@@ -969,10 +1148,14 @@ export class ScraperService {
       }
     } else {
       try {
-        html = await this.fetchHtmlWithRetry(url, 2, 1000);
+        html = await this.fetchHtmlWithRetry(url, 1, 500, 5000);
       } catch (err: any) {
         if (err && err.type === 'HTTP_NOT_FOUND') {
           throw err;
+        }
+        this.markDynamicHost(url);
+        if (staticOnly) {
+          return null;
         }
         if (err && err.type === 'PORTAL_ACCESS_DENIED') {
           this.log('Axios portal access unavailable', 'warn');
@@ -1022,7 +1205,11 @@ export class ScraperService {
     this.log('Parsing direct link from file host...', 'info');
     let directLink = parseDirectFileHost(html, finalUrl) || fallbackDirect;
 
-    if (!directLink && !forceDynamic) {
+    if (!directLink && !shouldRunDynamic) {
+      this.markDynamicHost(url);
+      if (staticOnly) {
+        return null;
+      }
       this.log(
         'No direct links parsed on host static HTML. Retrying with WebView engine...',
         'warn',
@@ -1061,6 +1248,7 @@ export class ScraperService {
     }
 
     if (directLink) {
+      this.setResolutionCache(cacheKey, directLink);
       this.log(`Direct link resolved: ${directLink}`, 'success');
     } else {
       this.log('Could not extract direct link from file host page.', 'warn');
@@ -1157,7 +1345,7 @@ export class ScraperService {
         this.log('Search request cancelled.', 'info');
         throw err;
       }
-      this.log(`Search request failed: ${err.message}`, 'error');
+      this.log(`Search request failed: ${err.message}`, 'warn');
       throw err;
     }
   }

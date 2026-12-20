@@ -8,3 +8,4 @@ export * from './animation';
 export * from './icons';
 export * from './breakpoints';
 export * from './zIndex';
+export * from './layout';

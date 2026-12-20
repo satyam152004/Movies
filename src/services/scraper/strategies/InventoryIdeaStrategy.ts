@@ -120,7 +120,7 @@ export class InventoryIdeaStrategy implements BaseStrategy {
         id: Math.random().toString(36).substring(7),
         type: 'CLICK',
         selector: best.label,
-        delayMs: 500,
+        delayMs: 200,
       };
     }
 

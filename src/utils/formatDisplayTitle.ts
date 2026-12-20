@@ -40,3 +40,30 @@ export function formatDisplayTitle(rawTitle: string): string {
 
   return title || rawTitle.trim();
 }
+
+/**
+ * Normalizes scraped release dates like "Dec-18th, 2026" -> "Dec 18, 2026".
+ */
+export function formatDisplayDate(rawDate?: string): string {
+  if (!rawDate) {
+    return '';
+  }
+  return rawDate
+    .trim()
+    .replace(/\b([A-Za-z]{3,9})-(\d{1,2})(?:st|nd|rd|th)?\b/g, '$1 $2')
+    .replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Ensures a space before file-size units like "500MB" -> "500 MB", "1.2GB" -> "1.2 GB".
+ */
+export function formatDisplaySize(rawSize?: string): string {
+  if (!rawSize) {
+    return '';
+  }
+  return rawSize
+    .trim()
+    .replace(/(\d)(KB|MB|GB|TB)\b/gi, (_, num, unit) => `${num} ${unit.toUpperCase()}`);
+}
