@@ -9,7 +9,10 @@ class OrientationPackage : ReactPackage {
   override fun createNativeModules(
       reactContext: ReactApplicationContext
   ): List<NativeModule> {
-    return listOf(OrientationModule(reactContext))
+    return listOf(
+        OrientationModule(reactContext),
+        DeviceControlModule(reactContext),
+    )
   }
 
   override fun createViewManagers(

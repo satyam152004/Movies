@@ -48,11 +48,11 @@ const USER_AGENTS = [
 
 export interface ResolutionProgressEvent {
   state:
-    | 'PREPARING_SOURCE'
-    | 'RESOLVING_SOURCE'
-    | 'WAITING_FOR_SOURCE'
-    | 'RESOLVING_LINK'
-    | 'SOURCE_READY';
+  | 'PREPARING_SOURCE'
+  | 'RESOLVING_SOURCE'
+  | 'WAITING_FOR_SOURCE'
+  | 'RESOLVING_LINK'
+  | 'SOURCE_READY';
   statusText: string;
   countdownSeconds?: number | null;
   totalCountdownSeconds?: number | null;
@@ -258,7 +258,7 @@ export class ScraperService {
     } catch (e) {
       // ignore
     }
-    return 'https://new5.hdhub4u.cl/';
+    return 'https://new19.hdhub4u.cl/';
   }
 
   public normalizeHdHubUrlSync(url: string, activeDomain: string): string {
@@ -1273,7 +1273,7 @@ export class ScraperService {
     const proxyUrl =
       'https://search.pingora.fyi/collections/post/documents/search';
 
-    let activeDomain = 'https://new5.hdhub4u.cl/';
+    let activeDomain = 'https://new19.hdhub4u.cl/';
     try {
       const cached = await CacheStorage.getDiscoveredUrl();
       if (cached) {

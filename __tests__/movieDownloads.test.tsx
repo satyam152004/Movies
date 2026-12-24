@@ -1,5 +1,5 @@
 import React from 'react';
-import {describe, it, expect, jest} from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 import renderer from 'react-test-renderer';
 import {
   MovieDownloads,
@@ -15,9 +15,9 @@ import {
   parseDownloadPage,
   parseDirectDownloadPage,
 } from '../src/services/detail.parser';
-import {parseCatalog} from '../src/services/catalog.parser';
-import {ScraperService} from '../src/services/scraper.service';
-import {MovieDetail} from '../src/data/models';
+import { parseCatalog } from '../src/services/catalog.parser';
+import { ScraperService } from '../src/services/scraper.service';
+import { MovieDetail } from '../src/data/models';
 import {
   parseUrl,
   getQueryParam,
@@ -57,10 +57,10 @@ describe('detail.parser downloadLinks deduplication', () => {
     `;
     const movie = parseMovieDetail(
       html,
-      'https://new5.hdhub4u.cl/sacred-jewel-season-1-webrip-hindi-full-series/',
+      'https://new19.hdhub4u.cl/sacred-jewel-season-1-webrip-hindi-full-series/',
     );
     expect(movie.imageUrl).toBe(
-      'https://new5.hdhub4u.cl/wp-content/uploads/poster.jpg',
+      'https://new19.hdhub4u.cl/wp-content/uploads/poster.jpg',
     );
     expect(movie.downloadLinks).toHaveLength(1);
     expect(movie.downloadLinks[0].url).toBe('https://hubcdn.club/file/real-ep1');
@@ -75,10 +75,10 @@ describe('detail.parser downloadLinks deduplication', () => {
         </li>
       </ul>
     `;
-    const {items} = parseCatalog(html, 'https://new5.hdhub4u.cl/page/2/');
+    const { items } = parseCatalog(html, 'https://new19.hdhub4u.cl/page/2/');
     expect(items).toHaveLength(1);
-    expect(items[0].url).toBe('https://new5.hdhub4u.cl/sacred-jewel-season-1/');
-    expect(items[0].imageUrl).toBe('https://new5.hdhub4u.cl/poster.jpg');
+    expect(items[0].url).toBe('https://new19.hdhub4u.cl/sacred-jewel-season-1/');
+    expect(items[0].imageUrl).toBe('https://new19.hdhub4u.cl/poster.jpg');
   });
 
   it('filters out poster duplicates, banners, icons, and related thumbnails from screenshots', () => {
@@ -100,7 +100,7 @@ describe('detail.parser downloadLinks deduplication', () => {
     `;
     const movie = parseMovieDetail(
       html,
-      'https://new5.hdhub4u.cl/test-movie-2026/',
+      'https://new19.hdhub4u.cl/test-movie-2026/',
     );
     expect(movie.screenshots).toEqual([
       'https://catimages.co/images/shot1.th.jpg',
@@ -135,7 +135,7 @@ describe('detail.parser downloadLinks deduplication', () => {
   it('fast-fails on HTTP 404 without retrying Axios or invoking WebView', async () => {
     const getSpy = jest.spyOn(axios, 'get').mockRejectedValue({
       message: 'Request failed with status code 404',
-      response: {status: 404},
+      response: { status: 404 },
     });
     const webViewTrigger = jest.fn();
     const scraper = ScraperService.getInstance();
@@ -349,7 +349,7 @@ describe('MovieDownloads single-option-per-quality selection', () => {
       'https://pub-473152b005b04008bfed486a9106e129.r2.dev/961c35d5f0afda117e6c431c76abfb58';
     const OriginalURL = (global as any).URL;
     (global as any).URL = class ThrowingRnUrl {
-      constructor(_u: string) {}
+      constructor(_u: string) { }
       get hostname(): string {
         throw new Error('URL.hostname is not implemented');
       }
@@ -420,8 +420,8 @@ describe('MovieDownloads single-option-per-quality selection', () => {
       'https://hblinks.lol/archives/123160',
     );
     expect(links).toEqual([
-      {label: 'hubcloud.foo', url: 'https://hubcloud.foo/drive/abc123'},
-      {label: 'HubDrive', url: 'https://hubdrive.space/file/xyz987'},
+      { label: 'hubcloud.foo', url: 'https://hubcloud.foo/drive/abc123' },
+      { label: 'HubDrive', url: 'https://hubdrive.space/file/xyz987' },
     ]);
   });
 });

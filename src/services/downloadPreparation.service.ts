@@ -8,6 +8,7 @@ export interface PrepMovieInfo {
 }
 
 export interface DownloadPrepState {
+  mode: 'download' | 'stream';
   isPreparing: boolean;
   isSheetVisible: boolean;
   movie: PrepMovieInfo | null;
@@ -24,6 +25,43 @@ export interface DownloadPrepState {
 }
 
 type PrepListener = (state: DownloadPrepState) => void;
+
+const STREAM_USER_AGENT =
+  'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
+
+/**
+ * Checks whether a resolved media URL supports HTTP byte-range seeking (206).
+ * HLS (.m3u8) playlists are inherently seekable by segment.
+ */
+export async function supportsByteRange(url: string): Promise<boolean> {
+  if (!url) {
+    return false;
+  }
+  if (/\.m3u8(\?|#|$)/i.test(url)) {
+    return true;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Range: 'bytes=0-0',
+        'User-Agent': STREAM_USER_AGENT,
+      },
+      signal: controller.signal,
+    });
+    const acceptRanges = (res.headers.get('accept-ranges') || '').toLowerCase();
+    return res.status === 206 || acceptRanges === 'bytes';
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    try {
+      controller.abort();
+    } catch {}
+  }
+}
 
 function raceFirstMatch<T, R>(
   items: T[],
@@ -76,6 +114,7 @@ function extractResolutionLabel(link: DownloadLink): string | undefined {
 }
 
 const INITIAL_STATE: DownloadPrepState = {
+  mode: 'download',
   isPreparing: false,
   isSheetVisible: false,
   movie: null,
@@ -179,10 +218,13 @@ export class DownloadPreparationService {
       moviePageUrl?: string,
       resolution?: string,
     ) => Promise<void> | void,
+    mode: 'download' | 'stream' = 'download',
   ): Promise<void> {
     if (this.state.isPreparing) {
-      // Surface the active preparation instead of starting a conflicting WebView session
-      this.updateState({isSheetVisible: true});
+      // Surface the active preparation for download mode; stream mode uses the player UI
+      if (mode === 'download') {
+        this.updateState({isSheetVisible: true});
+      }
       return;
     }
 
@@ -199,15 +241,19 @@ export class DownloadPreparationService {
     }
 
     this.updateState({
+      mode,
       isPreparing: true,
-      isSheetVisible: true,
+      isSheetVisible: mode === 'download',
       movie,
       link,
       resolvingUrl: originalPortalUrl,
       resolvingMirrorUrl: null,
       resolvingFinalUrl: null,
       resolvingServerUrl: null,
-      statusText: 'Checking download source…',
+      statusText:
+        mode === 'stream'
+          ? 'Connecting to stream…'
+          : 'Checking download source…',
       countdownSeconds: null,
       totalCountdownSeconds: null,
       error: null,
@@ -244,7 +290,8 @@ export class DownloadPreparationService {
         return;
       }
       this.updateState({
-        statusText: 'Starting download…',
+        statusText:
+          mode === 'stream' ? 'Starting playback…' : 'Starting download…',
       });
       scraper.log(`[DownloadFlow] Resolution successful: ${resolvedUrl}`, 'success');
       scraper.log(`[DownloadFlow] Starting download: ${movie.title}`, 'success');
@@ -432,6 +479,7 @@ export class DownloadPreparationService {
         resolvingFinalUrl: topDirect[0]?.url || null,
       });
 
+      let fallbackStreamUrl: string | null = null;
       const staticResolvedFile = await raceFirstMatch(
         topDirect,
         async directLink => {
@@ -446,6 +494,15 @@ export class DownloadPreparationService {
           const rankedFinal = scraper.prioritizeLinks(scrapedFinal);
           const instantFinal = findInstantUrl(rankedFinal);
           if (instantFinal) {
+            if (mode === 'stream') {
+              const seekable = await supportsByteRange(instantFinal);
+              if (!seekable) {
+                if (!fallbackStreamUrl) {
+                  fallbackStreamUrl = instantFinal;
+                }
+                return null;
+              }
+            }
             return instantFinal;
           }
           return await raceFirstMatch(
@@ -456,9 +513,19 @@ export class DownloadPreparationService {
                 false,
                 true,
               );
-              return resolvedDirect && scraper.isDirectFileUrl(resolvedDirect)
-                ? resolvedDirect
-                : null;
+              if (!resolvedDirect || !scraper.isDirectFileUrl(resolvedDirect)) {
+                return null;
+              }
+              if (mode === 'stream') {
+                const seekable = await supportsByteRange(resolvedDirect);
+                if (!seekable) {
+                  if (!fallbackStreamUrl) {
+                    fallbackStreamUrl = resolvedDirect;
+                  }
+                  return null;
+                }
+              }
+              return resolvedDirect;
             },
           );
         },
@@ -550,6 +617,19 @@ export class DownloadPreparationService {
               return;
             }
             if (resolvedDirect && scraper.isDirectFileUrl(resolvedDirect)) {
+              if (mode === 'stream') {
+                const seekable = await supportsByteRange(resolvedDirect);
+                if (!seekable) {
+                  if (!fallbackStreamUrl) {
+                    fallbackStreamUrl = resolvedDirect;
+                  }
+                  scraper.log(
+                    `[StreamFlow] Host does not support 206 Range seeking, trying next mirror...`,
+                    'warn',
+                  );
+                  continue;
+                }
+              }
               await completeWithDownload(resolvedDirect);
               return;
             }
@@ -566,6 +646,11 @@ export class DownloadPreparationService {
             );
           }
         }
+      }
+
+      if (fallbackStreamUrl) {
+        await completeWithDownload(fallbackStreamUrl);
+        return;
       }
 
       if (lastDirectError) {

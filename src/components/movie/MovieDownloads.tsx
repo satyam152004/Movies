@@ -246,6 +246,130 @@ export function selectPrimaryMovieOptions(
   return ordered;
 }
 
+export interface StreamQualityOption {
+  id: string;
+  resolution: string;
+  sizeText: string;
+  tags: string[];
+  episodeLabel: string | null;
+  isRecommended: boolean;
+  link: DownloadLink;
+}
+
+/**
+ * Returns true only if the scraped link can actually be streamed in-app
+ * via MovieStreamModal (ExoPlayer) — excludes packs, archives, samples,
+ * trailers, and non-direct external watch pages.
+ */
+export function isStreamableLink(link: DownloadLink): boolean {
+  if (!link.url) {
+    return false;
+  }
+  const lowerLabel = (link.label || '').toLowerCase();
+  const lowerRes = (link.resolution || '').toLowerCase();
+  const lowerUrl = link.url.toLowerCase();
+
+  if (
+    lowerLabel.includes('sample') ||
+    lowerRes.includes('sample') ||
+    lowerLabel.includes('trailer') ||
+    isPackLink(link) ||
+    /\.(zip|rar|7z|tar|gz|iso)(\?|#|$)/i.test(lowerUrl)
+  ) {
+    return false;
+  }
+
+  if (link.type === 'watch') {
+    return /\.(m3u8|mp4|mkv|webm)(\?|#|$)/i.test(link.url);
+  }
+
+  return link.type === 'download';
+}
+
+/**
+ * Extracts only genuinely streamable quality options from scraped links
+ * for the Watch Now bar & Stream Quality dropdown.
+ */
+export function getStreamQualityOptions(
+  links?: DownloadLink[],
+): StreamQualityOption[] {
+  if (!links || links.length === 0) {
+    return [];
+  }
+
+  const streamable = links.filter(isStreamableLink);
+  if (streamable.length === 0) {
+    return [];
+  }
+
+  // For series, scope to the first available episode so Watch Now offers clean per-quality choices
+  const episodeLinks = streamable.filter(
+    l => extractEpisodeLabel(l.label) !== null,
+  );
+  let targetPool = streamable;
+  if (episodeLinks.length > 0) {
+    const firstEp = extractEpisodeLabel(episodeLinks[0].label);
+    const firstEpLinks = episodeLinks.filter(
+      l => extractEpisodeLabel(l.label) === firstEp,
+    );
+    if (firstEpLinks.length > 0) {
+      targetPool = firstEpLinks;
+    }
+  }
+
+  // Deduplicate identical URLs or identical resolution+tags+size variants
+  const seenKeys = new Set<string>();
+  const uniqueLinks: DownloadLink[] = [];
+  for (const link of targetPool) {
+    const res = normalizeResolution(link.resolution, link.label);
+    const tagsKey = parseLinkLabel(link.label).join('|');
+    const sizeKey = link.size ? formatDisplaySize(link.size) : '';
+    const dedupeKey = `${res}::${tagsKey}::${sizeKey}`;
+    if (!seenKeys.has(link.url) && !seenKeys.has(dedupeKey)) {
+      seenKeys.add(link.url);
+      seenKeys.add(dedupeKey);
+      uniqueLinks.push(link);
+    }
+  }
+
+  const hasStandardRes = uniqueLinks.some(
+    l => normalizeResolution(l.resolution, l.label) !== 'Other',
+  );
+  const filteredLinks = hasStandardRes
+    ? uniqueLinks.filter(
+        l => normalizeResolution(l.resolution, l.label) !== 'Other',
+      )
+    : uniqueLinks;
+
+  // Sort by resolution order (480p -> 720p -> 1080p -> 4K), then by size
+  filteredLinks.sort((a, b) => {
+    const resA = normalizeResolution(a.resolution, a.label);
+    const resB = normalizeResolution(b.resolution, b.label);
+    const orderDiff =
+      RESOLUTION_ORDER.indexOf(resA) - RESOLUTION_ORDER.indexOf(resB);
+    if (orderDiff !== 0) {
+      return orderDiff;
+    }
+    return parseSizeToMb(a.size) - parseSizeToMb(b.size);
+  });
+
+  return filteredLinks.map((link, index) => {
+    const res = normalizeResolution(link.resolution, link.label);
+    const displayRes = res === 'Other' ? 'Auto' : res;
+    const tags = parseLinkLabel(link.label);
+    const isHevc = tags.includes('HEVC');
+    return {
+      id: `${link.url}-${index}`,
+      resolution: isHevc && displayRes !== 'Auto' ? `${displayRes} HEVC` : displayRes,
+      sizeText: link.size ? formatDisplaySize(link.size) : '',
+      tags,
+      episodeLabel: extractEpisodeLabel(link.label),
+      isRecommended: res === '720p' && !isHevc,
+      link,
+    };
+  });
+}
+
 /**
  * Keeps one clean option per episode (preferring the selected or best resolution).
  */

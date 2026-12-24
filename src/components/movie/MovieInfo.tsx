@@ -29,9 +29,14 @@ if (
 interface MovieInfoProps {
   movie: MovieDetail;
   onPosterPress: () => void;
+  actionSlot?: React.ReactNode;
 }
 
-export const MovieInfo: React.FC<MovieInfoProps> = ({movie, onPosterPress}) => {
+export const MovieInfo: React.FC<MovieInfoProps> = ({
+  movie,
+  onPosterPress,
+  actionSlot,
+}) => {
   const [isExpanded, setIsExpanded] = useState(false);
 
   const toggleExpand = () => {
@@ -91,6 +96,9 @@ export const MovieInfo: React.FC<MovieInfoProps> = ({movie, onPosterPress}) => {
 
       {/* Premium Pill Metadata Grid */}
       <MovieMetadata movie={movie} />
+
+      {/* Action Buttons (Watch Now, Quality, Watchlist, Download, Trailer, Share) */}
+      {actionSlot ? <View style={{marginHorizontal: -16}}>{actionSlot}</View> : null}
 
       {/* Expandable Storyline */}
       {displayStory ? (

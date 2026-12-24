@@ -1,4 +1,4 @@
-import React, {useState, useRef, useCallback, useEffect} from 'react';
+import React, {useState, useRef, useCallback, useEffect, useMemo} from 'react';
 import {
   StyleSheet,
   View,
@@ -30,11 +30,15 @@ import {MovieInfo} from '../components/movie/MovieInfo';
 import {MovieActionButtons} from '../components/movie/MovieActionButtons';
 import {MovieCast} from '../components/movie/MovieCast';
 import {MovieCrew} from '../components/movie/MovieCrew';
-import {MovieDownloads} from '../components/movie/MovieDownloads';
+import {
+  getStreamQualityOptions,
+  MovieDownloads,
+} from '../components/movie/MovieDownloads';
 import {MovieGallery} from '../components/movie/MovieGallery';
 import {MovieRecommendations} from '../components/movie/MovieRecommendations';
 import {MovieSkeleton} from '../components/movie/MovieSkeleton';
 import {TrailerPlayerModal, ActiveTab} from '../components/media/TrailerPlayerModal';
+import {MovieStreamModal} from '../components/media/MovieStreamModal';
 
 import {MovieDetail, DownloadLink, CatalogItem} from '../data/models';
 import {ScraperService} from '../services/scraper.service';
@@ -82,6 +86,12 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
 }) => {
   // Scraper State Preservation & Downloads Visibility
   const [isDownloadsVisible, setIsDownloadsVisible] = useState<boolean>(false);
+  const [streamState, setStreamState] = useState<{
+    url: string | null;
+    title: string;
+    subtitle?: string;
+    sourceLink?: DownloadLink;
+  } | null>(null);
   const [prepState, setPrepState] = useState<DownloadPrepState>(() =>
     DownloadPreparationService.getInstance().getState(),
   );
@@ -217,8 +227,14 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
     },
   );
 
+  const streamQualityOptions = useMemo(
+    () => getStreamQualityOptions(movie.downloadLinks),
+    [movie.downloadLinks],
+  );
+
   const isDownloadsModalVisible =
-    isDownloadsVisible || (prepState.isSheetVisible && isThisMoviePrep);
+    isDownloadsVisible ||
+    (prepState.isSheetVisible && isThisMoviePrep && prepState.mode !== 'stream');
 
   // Scraper core operations
   const handleClose = useCallback(() => {
@@ -389,6 +405,86 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
     [movie.title, movie.url, movie.imageUrl, onStartDownload],
   );
 
+  const handleStreamLink = useCallback(
+    async (link: DownloadLink) => {
+      if (link.type === 'watch') {
+        if (/\.(m3u8|mp4|mkv)(\?|#|$)/i.test(link.url)) {
+          setIsDownloadsVisible(false);
+          setStreamState({
+            url: link.url,
+            title: movie.title,
+            subtitle: link.resolution || link.label,
+          });
+        } else {
+          Linking.canOpenURL(link.url).then(supported => {
+            if (supported) {
+              Linking.openURL(link.url);
+            }
+          });
+        }
+        return;
+      }
+
+      const prep = DownloadPreparationService.getInstance();
+      if (prep.getState().isPreparing) {
+        if (prep.getState().mode === 'stream') {
+          setStreamState({
+            url: null,
+            title: movie.title,
+            subtitle: link.resolution || link.label,
+            sourceLink: link,
+          });
+        } else {
+          setIsDownloadsVisible(true);
+          prep.expandSheet();
+        }
+        return;
+      }
+
+      browserFallbackTriggered.current = false;
+      interactiveBrowserTriggered.current = false;
+      interactiveDownloadTriggeredRef.current = false;
+
+      // Open the full-screen stream player immediately (Netflix/Hotstar style)
+      // instead of showing the "Preparing download..." bottom sheet.
+      setIsDownloadsVisible(false);
+      setStreamState({
+        url: null,
+        title: movie.title,
+        subtitle: link.resolution || link.label,
+        sourceLink: link,
+      });
+
+      await prep.startPreparation(
+        {
+          title: movie.title,
+          url: movie.url,
+          imageUrl: movie.imageUrl,
+        },
+        link,
+        (title, _size, resolvedUrl, _imageUrl, _moviePageUrl, resolution) => {
+          setStreamState(prev =>
+            prev
+              ? {
+                  ...prev,
+                  url: resolvedUrl,
+                  title,
+                  subtitle: resolution || link.resolution || prev.subtitle,
+                }
+              : {
+                  url: resolvedUrl,
+                  title,
+                  subtitle: resolution || link.resolution,
+                  sourceLink: link,
+                },
+          );
+        },
+        'stream',
+      );
+    },
+    [movie.title, movie.url, movie.imageUrl],
+  );
+
   const handleMinimizeToBackground = useCallback(() => {
     DownloadPreparationService.getInstance().minimizeToBackground();
     setIsDownloadsVisible(false);
@@ -433,7 +529,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         {/* Parallax Hero Banner */}
         <MovieHero movie={movie} scrollY={scrollY} />
 
-        {/* Info & Expandable story */}
+        {/* Info, Action Buttons & Expandable story */}
         <MovieInfo
           movie={movie}
           onPosterPress={() => {
@@ -441,6 +537,17 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
               setGalleryState({images: [movie.imageUrl], index: 0});
             }
           }}
+          actionSlot={
+            <MovieActionButtons
+              movie={movie}
+              isWatchlisted={isWatchlisted}
+              onToggleWatchlist={onToggleWatchlist || (() => {})}
+              onDownloadPress={() => setIsDownloadsVisible(true)}
+              onWatchNowPress={handleStreamLink}
+              isStreamPreparing={isThisMoviePrep && prepState.isPreparing}
+              onTrailerPress={() => setIsTrailerVisible(true)}
+            />
+          }
         />
 
         {/* Inline Load Error Banner */}
@@ -465,15 +572,6 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
             )}
           </View>
         )}
-
-        {/* Pressable scale action buttons */}
-        <MovieActionButtons
-          movie={movie}
-          isWatchlisted={isWatchlisted}
-          onToggleWatchlist={onToggleWatchlist || (() => {})}
-          onDownloadPress={() => setIsDownloadsVisible(true)}
-          onTrailerPress={() => setIsTrailerVisible(true)}
-        />
 
         {/* Cast listing (Horizontal Scroll) */}
         <MovieCast
@@ -831,6 +929,52 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         onNavigateTab={tab => {
           setIsTrailerVisible(false);
           onNavigateTab?.(tab);
+        }}
+      />
+
+      {/* Native ExoPlayer Live Stream Modal */}
+      <MovieStreamModal
+        visible={streamState !== null}
+        streamUrl={streamState?.url ?? null}
+        title={streamState?.title ?? movie.title}
+        subtitle={streamState?.subtitle}
+        qualityOptions={streamQualityOptions}
+        selectedQualityUrl={streamState?.sourceLink?.url ?? null}
+        onSelectQuality={handleStreamLink}
+        isResolvingStream={
+          isThisMoviePrep &&
+          prepState.mode === 'stream' &&
+          prepState.isPreparing
+        }
+        resolvingStatusText={
+          isThisMoviePrep && prepState.mode === 'stream'
+            ? prepState.statusText
+            : null
+        }
+        prepError={
+          isThisMoviePrep && prepState.mode === 'stream'
+            ? prepState.error
+            : null
+        }
+        blockedBrowserUrl={
+          isThisMoviePrep && prepState.mode === 'stream'
+            ? prepState.blockedBrowserUrl
+            : null
+        }
+        onRetryPrep={() => {
+          if (streamState?.sourceLink) {
+            handleStreamLink(streamState.sourceLink);
+          }
+        }}
+        onClose={() => {
+          if (
+            isThisMoviePrep &&
+            prepState.mode === 'stream' &&
+            prepState.isPreparing
+          ) {
+            DownloadPreparationService.getInstance().cancelPreparation();
+          }
+          setStreamState(null);
         }}
       />
     </View>
