@@ -38,6 +38,7 @@ interface DownloadCardProps {
   onToggleLogs?: () => void;
   isLogsExpanded?: boolean;
   onPlay?: () => void;
+  onOpenExternal?: () => void;
   onPressMovie?: () => void;
 }
 
@@ -50,6 +51,7 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
   onToggleLogs,
   isLogsExpanded,
   onPlay,
+  onOpenExternal,
   onPressMovie,
 }) => {
   const getStatusLabel = () => {
@@ -367,6 +369,23 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                     accessibilityRole="button">
                     <Icon name="play" size={16} color={colors.statusSuccess} />
                   </TouchableOpacity>
+                  {onOpenExternal ? (
+                    <TouchableOpacity
+                      onPress={onOpenExternal}
+                      style={[
+                        styles.circleButton,
+                        {borderColor: colors.borderSubtle},
+                      ]}
+                      hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
+                      accessibilityLabel="Open with other apps"
+                      accessibilityRole="button">
+                      <Icon
+                        name="open-outline"
+                        size={16}
+                        color={colors.textPrimary}
+                      />
+                    </TouchableOpacity>
+                  ) : null}
                   <TouchableOpacity
                     onPress={onRemove}
                     style={[

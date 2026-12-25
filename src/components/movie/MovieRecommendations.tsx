@@ -22,12 +22,18 @@ export const MovieRecommendations: React.FC<MovieRecommendationsProps> = ({
       return [];
     }
 
-    // Filter out current movie, and match based on title keywords, categories, or random curation
+    // Filter out current movie and deduplicate identical titles/URLs
     const currentTitle = formatDisplayTitle(currentMovie.title).toLowerCase();
+    const seenTitles = new Set<string>([currentTitle]);
+    const seenUrls = new Set<string>(currentMovie.url ? [currentMovie.url] : []);
     const filtered = allCatalogItems.filter(item => {
       const itemTitle = formatDisplayTitle(item.title).toLowerCase();
-      if (itemTitle === currentTitle || item.url === currentMovie.url) {
+      if (seenTitles.has(itemTitle) || (item.url && seenUrls.has(item.url))) {
         return false;
+      }
+      seenTitles.add(itemTitle);
+      if (item.url) {
+        seenUrls.add(item.url);
       }
       return true;
     });

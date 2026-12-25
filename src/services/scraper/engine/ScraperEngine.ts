@@ -72,7 +72,7 @@ export class ScraperEngine {
       );
       return false;
     }
-    if (cmd.type === 'GET_FINGERPRINT') {
+    if (cmd.type === 'GET_FINGERPRINT' || cmd.type === 'NAVIGATE') {
       return true;
     }
     if (cmd.type === 'CLICK') {
@@ -119,7 +119,7 @@ export class ScraperEngine {
       if (this.session.data.currentState === 'INIT') {
         this.stopSession('WebView initialization timeout');
       }
-    }, 10000);
+    }, 25000);
   }
 
   private clearInitTimeout(): void {
@@ -1092,6 +1092,29 @@ export class ScraperEngine {
         const fpKey = `${normalizedUrl}|${fp}`;
         const currentCount = (this.fpLoopCount.get(fpKey) || 0) + 1;
         this.fpLoopCount.set(fpKey, currentCount);
+
+        if (currentCount === 2) {
+          const navTarget = candidates.find(
+            (c: any) =>
+              c.href &&
+              /^https?:\/\//i.test(c.href) &&
+              c.href.split('#')[0] !== normalizedUrl.split('#')[0],
+          );
+          if (navTarget?.href) {
+            scraper.log(
+              `[ScraperEngine] Click did not navigate; forcing direct navigation to ${navTarget.href}`,
+              'info',
+            );
+            this.commandQueue.enqueue({
+              id: `nav_${Date.now()}`,
+              type: 'NAVIGATE',
+              href: navTarget.href,
+            });
+            this.session.updateState('PAGE_LOADING');
+            this.enqueueSingleFingerprintScan('idle_loop_wait', 1500);
+            return;
+          }
+        }
 
         if (currentCount <= 4) {
           scraper.log(

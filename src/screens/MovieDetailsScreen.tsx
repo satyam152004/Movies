@@ -46,6 +46,7 @@ import {getPrimaryTrailerInfo} from '../services/tmdb.service';
 import {
   DownloadPreparationService,
   DownloadPrepState,
+  supportsByteRange,
 } from '../services/downloadPreparation.service';
 import {formatDisplayTitle} from '../utils/formatDisplayTitle';
 import {BackButton} from '../components/navigation/BackButton';
@@ -69,6 +70,8 @@ interface MovieDetailsScreenProps {
   childBackHandlerRef?: React.MutableRefObject<(() => boolean) | null>;
   activeTab?: ActiveTab;
   onNavigateTab?: (tab: ActiveTab) => void;
+  autoPlayStream?: boolean;
+  onAutoPlayHandled?: () => void;
 }
 
 export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
@@ -83,6 +86,8 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   childBackHandlerRef,
   activeTab,
   onNavigateTab,
+  autoPlayStream = false,
+  onAutoPlayHandled,
 }) => {
   // Scraper State Preservation & Downloads Visibility
   const [isDownloadsVisible, setIsDownloadsVisible] = useState<boolean>(false);
@@ -92,6 +97,9 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
     subtitle?: string;
     sourceLink?: DownloadLink;
   } | null>(null);
+  const [qualitySwitchFailedNonce, setQualitySwitchFailedNonce] = useState(0);
+  const qualitySwitchNonceRef = useRef(0);
+  const latestPlayerTimeRef = useRef(0);
   const [prepState, setPrepState] = useState<DownloadPrepState>(() =>
     DownloadPreparationService.getInstance().getState(),
   );
@@ -108,6 +116,20 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   }, []);
 
   const isThisMoviePrep = prepState.movie?.url === movie.url;
+
+  // If a background quality switch fails while another quality is playing,
+  // keep the current stream playing and trigger the brief failure notice.
+  useEffect(() => {
+    if (
+      isThisMoviePrep &&
+      prepState.mode === 'stream' &&
+      prepState.error &&
+      streamState?.url
+    ) {
+      setQualitySwitchFailedNonce(n => n + 1);
+      DownloadPreparationService.getInstance().clearError();
+    }
+  }, [isThisMoviePrep, prepState.mode, prepState.error, streamState?.url]);
   const isAnyResolving = prepState.isPreparing;
   const resolvingUrl = isThisMoviePrep ? prepState.resolvingUrl : null;
   const resolvingMirrorUrl = isThisMoviePrep
@@ -407,26 +429,44 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
 
   const handleStreamLink = useCallback(
     async (link: DownloadLink) => {
+      const isSwitchingWhilePlaying = Boolean(streamState?.url);
+      const switchId = isSwitchingWhilePlaying
+        ? ++qualitySwitchNonceRef.current
+        : qualitySwitchNonceRef.current;
+
       if (link.type === 'watch') {
         if (/\.(m3u8|mp4|mkv)(\?|#|$)/i.test(link.url)) {
+          if (isSwitchingWhilePlaying && latestPlayerTimeRef.current > 10) {
+            const canSeek = await supportsByteRange(link.url);
+            if (switchId !== qualitySwitchNonceRef.current) {
+              return;
+            }
+            if (!canSeek) {
+              setQualitySwitchFailedNonce(n => n + 1);
+              return;
+            }
+          }
           setIsDownloadsVisible(false);
           setStreamState({
             url: link.url,
             title: movie.title,
             subtitle: link.resolution || link.label,
+            sourceLink: link,
           });
-        } else {
+        } else if (!isSwitchingWhilePlaying) {
           Linking.canOpenURL(link.url).then(supported => {
             if (supported) {
               Linking.openURL(link.url);
             }
           });
+        } else {
+          setQualitySwitchFailedNonce(n => n + 1);
         }
         return;
       }
 
       const prep = DownloadPreparationService.getInstance();
-      if (prep.getState().isPreparing) {
+      if (prep.getState().isPreparing && !isSwitchingWhilePlaying) {
         if (prep.getState().mode === 'stream') {
           setStreamState({
             url: null,
@@ -445,15 +485,17 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
       interactiveBrowserTriggered.current = false;
       interactiveDownloadTriggeredRef.current = false;
 
-      // Open the full-screen stream player immediately (Netflix/Hotstar style)
-      // instead of showing the "Preparing download..." bottom sheet.
-      setIsDownloadsVisible(false);
-      setStreamState({
-        url: null,
-        title: movie.title,
-        subtitle: link.resolution || link.label,
-        sourceLink: link,
-      });
+      if (!isSwitchingWhilePlaying) {
+        // Initial play: open the full-screen stream player immediately
+        setIsDownloadsVisible(false);
+        latestPlayerTimeRef.current = 0;
+        setStreamState({
+          url: null,
+          title: movie.title,
+          subtitle: link.resolution || link.label,
+          sourceLink: link,
+        });
+      }
 
       await prep.startPreparation(
         {
@@ -462,33 +504,68 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           imageUrl: movie.imageUrl,
         },
         link,
-        (title, _size, resolvedUrl, _imageUrl, _moviePageUrl, resolution) => {
-          setStreamState(prev =>
-            prev
-              ? {
-                  ...prev,
-                  url: resolvedUrl,
-                  title,
-                  subtitle: resolution || link.resolution || prev.subtitle,
-                }
-              : {
-                  url: resolvedUrl,
-                  title,
-                  subtitle: resolution || link.resolution,
-                  sourceLink: link,
-                },
-          );
+        async (title, _size, resolvedUrl, _imageUrl, _moviePageUrl, resolution) => {
+          if (isSwitchingWhilePlaying) {
+            if (switchId !== qualitySwitchNonceRef.current) {
+              return; // Ignore stale result from older tap
+            }
+            if (latestPlayerTimeRef.current > 10) {
+              const canSeek = await supportsByteRange(resolvedUrl);
+              if (switchId !== qualitySwitchNonceRef.current) {
+                return;
+              }
+              if (!canSeek) {
+                setQualitySwitchFailedNonce(n => n + 1);
+                return; // Stay on current quality instead of restarting from 00:00
+              }
+            }
+          }
+
+          setStreamState(prev => ({
+            url: resolvedUrl,
+            title,
+            subtitle: resolution || link.resolution || prev?.subtitle,
+            sourceLink: link,
+          }));
         },
         'stream',
       );
     },
-    [movie.title, movie.url, movie.imageUrl],
+    [movie.title, movie.url, movie.imageUrl, streamState?.url],
   );
 
   const handleMinimizeToBackground = useCallback(() => {
     DownloadPreparationService.getInstance().minimizeToBackground();
     setIsDownloadsVisible(false);
   }, []);
+
+  const autoPlayTriggeredRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      autoPlayStream &&
+      !isLoading &&
+      streamQualityOptions.length > 0 &&
+      autoPlayTriggeredRef.current !== movie.url
+    ) {
+      autoPlayTriggeredRef.current = movie.url;
+      onAutoPlayHandled?.();
+      const preferred =
+        streamQualityOptions.find(opt => opt.isRecommended) ||
+        streamQualityOptions.find(opt => opt.resolution.startsWith('720p')) ||
+        streamQualityOptions.find(opt => opt.resolution.startsWith('1080p')) ||
+        streamQualityOptions[0];
+      if (preferred) {
+        handleStreamLink(preferred.link);
+      }
+    }
+  }, [
+    autoPlayStream,
+    isLoading,
+    streamQualityOptions,
+    movie.url,
+    onAutoPlayHandled,
+    handleStreamLink,
+  ]);
 
   const handleCancelResolution = useCallback(() => {
     DownloadPreparationService.getInstance().cancelPreparation();
@@ -940,19 +1017,34 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         subtitle={streamState?.subtitle}
         qualityOptions={streamQualityOptions}
         selectedQualityUrl={streamState?.sourceLink?.url ?? null}
+        selectedSourceLink={streamState?.sourceLink}
         onSelectQuality={handleStreamLink}
+        qualitySwitchFailedNonce={qualitySwitchFailedNonce}
+        onPlaybackTimeChange={sec => {
+          latestPlayerTimeRef.current = sec;
+        }}
+        onQualitySwitchRollback={fallback => {
+          setStreamState({
+            url: fallback.url,
+            title: movie.title,
+            subtitle: fallback.subtitle,
+            sourceLink: fallback.sourceLink,
+          });
+          setQualitySwitchFailedNonce(n => n + 1);
+        }}
         isResolvingStream={
+          !streamState?.url &&
           isThisMoviePrep &&
           prepState.mode === 'stream' &&
           prepState.isPreparing
         }
         resolvingStatusText={
-          isThisMoviePrep && prepState.mode === 'stream'
+          !streamState?.url && isThisMoviePrep && prepState.mode === 'stream'
             ? prepState.statusText
             : null
         }
         prepError={
-          isThisMoviePrep && prepState.mode === 'stream'
+          !streamState?.url && isThisMoviePrep && prepState.mode === 'stream'
             ? prepState.error
             : null
         }

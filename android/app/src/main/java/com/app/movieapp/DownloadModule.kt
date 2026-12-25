@@ -2,6 +2,7 @@ package com.app.movieapp
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.util.Log
@@ -526,39 +527,125 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
         }
     }
 
+    private fun resolveVideoFile(filename: String): File? {
+        val appDownloadsDir = reactApplicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: reactApplicationContext.filesDir
+        val appFile = File(File(appDownloadsDir, "CineApp"), filename)
+        if (appFile.exists()) return appFile
+
+        val publicDownloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val publicFile = File(File(publicDownloadsDir, "CineApp"), filename)
+        if (publicFile.exists()) return publicFile
+
+        return null
+    }
+
+    private fun buildViewIntent(targetFile: File, filename: String): Intent {
+        try {
+            val m = android.os.StrictMode::class.java.getMethod("disableDeathOnFileUriExposure")
+            m.invoke(null)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to disable StrictMode file exposure check: ${e.message}")
+        }
+        val uri = android.net.Uri.fromFile(targetFile)
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, getMimeType(filename))
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    @ReactMethod
+    fun getVideoFileUri(filename: String, promise: Promise) {
+        try {
+            val targetFile = resolveVideoFile(filename)
+            if (targetFile == null) {
+                promise.reject("FILE_NOT_FOUND", "File does not exist: $filename")
+                return
+            }
+            promise.resolve(android.net.Uri.fromFile(targetFile).toString())
+        } catch (e: Exception) {
+            promise.reject("URI_ERROR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun getExternalVideoPlayers(filename: String, promise: Promise) {
+        try {
+            val targetFile = resolveVideoFile(filename)
+            if (targetFile == null) {
+                promise.reject("FILE_NOT_FOUND", "File does not exist: $filename")
+                return
+            }
+            val pm = reactApplicationContext.packageManager
+            val intent = buildViewIntent(targetFile, filename)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+
+            val myPackage = reactApplicationContext.packageName
+            val seen = HashSet<String>()
+            val list = Arguments.createArray()
+            val items = resolved
+                .filter { info ->
+                    val pkg = info.activityInfo?.packageName ?: return@filter false
+                    pkg != myPackage && seen.add(pkg)
+                }
+                .map { info ->
+                    val pkg = info.activityInfo.packageName
+                    val label = info.loadLabel(pm)?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: pkg
+                    Pair(pkg, label)
+                }
+                .sortedBy { it.second.lowercase() }
+
+            for ((pkg, label) in items) {
+                val map = Arguments.createMap()
+                map.putString("packageName", pkg)
+                map.putString("appName", label)
+                list.pushMap(map)
+            }
+            promise.resolve(list)
+        } catch (e: Exception) {
+            promise.reject("QUERY_ERROR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun openWithPackage(filename: String, packageName: String?, promise: Promise) {
+        try {
+            val targetFile = resolveVideoFile(filename)
+            if (targetFile == null) {
+                promise.reject("FILE_NOT_FOUND", "File does not exist: $filename")
+                return
+            }
+            val intent = buildViewIntent(targetFile, filename)
+            if (!packageName.isNullOrBlank()) {
+                intent.setPackage(packageName)
+                reactApplicationContext.startActivity(intent)
+            } else {
+                val chooser = Intent.createChooser(intent, "Open with Other Apps").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                reactApplicationContext.startActivity(chooser)
+            }
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("PLAY_ERROR", e.message, e)
+        }
+    }
+
     @ReactMethod
     fun playVideo(filename: String, promise: Promise) {
         try {
-            val appDownloadsDir = reactApplicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: reactApplicationContext.filesDir
-            val cineAppTempDir = File(appDownloadsDir, "CineApp")
-            var targetFile = File(cineAppTempDir, filename)
-            
-            if (!targetFile.exists()) {
-                val publicDownloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val publicCineAppDir = File(publicDownloadsDir, "CineApp")
-                targetFile = File(publicCineAppDir, filename)
-            }
-
-            if (!targetFile.exists()) {
-                promise.reject("FILE_NOT_FOUND", "File does not exist: ${targetFile.absolutePath}")
+            val targetFile = resolveVideoFile(filename)
+            if (targetFile == null) {
+                promise.reject("FILE_NOT_FOUND", "File does not exist: $filename")
                 return
             }
-
-            // Disable strict mode file URI exposure check
-            try {
-                val m = android.os.StrictMode::class.java.getMethod("disableDeathOnFileUriExposure")
-                m.invoke(null)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to disable StrictMode file exposure check: ${e.message}")
-            }
-
-            val uri = android.net.Uri.fromFile(targetFile)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, getMimeType(filename))
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            
+            val intent = buildViewIntent(targetFile, filename)
             reactApplicationContext.startActivity(intent)
             promise.resolve(true)
         } catch (e: Exception) {

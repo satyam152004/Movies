@@ -25,6 +25,8 @@ import {EmptyState} from '../components/feedback/EmptyState';
 import {Container} from '../components/layout/Container';
 import {CatalogItem} from '../data/models';
 import {formatDisplayTitle} from '../utils/formatDisplayTitle';
+import {MovieStreamModal} from '../components/media/MovieStreamModal';
+import {ExternalPlayerSheet} from '../components/media/ExternalPlayerSheet';
 
 interface DownloadManagerProps {
   onBack: () => void;
@@ -41,6 +43,17 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
 }) => {
   const [downloads, setDownloads] = useState<DownloadRecord[]>([]);
   const [activeTab, setActiveTab] = useState<TabType>('all');
+  const [offlinePlayerState, setOfflinePlayerState] = useState<{
+    url: string | null;
+    title: string;
+    subtitle?: string;
+    fileName: string;
+    error?: string | null;
+  } | null>(null);
+  const [externalTarget, setExternalTarget] = useState<{
+    fileName: string;
+    title: string;
+  } | null>(null);
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
   const [catalogCache, setCatalogCache] = useState<CatalogItem[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -112,31 +125,45 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
     );
   };
 
+  const handleOpenExternal = (task: any) => {
+    setExternalTarget({
+      fileName: task.fileName,
+      title: formatDisplayTitle(task.movieTitle),
+    });
+  };
+
   const handlePlayOffline = async (task: any) => {
+    const displayTitle = formatDisplayTitle(task.movieTitle);
+    setOfflinePlayerState({
+      url: null,
+      title: displayTitle,
+      subtitle: task.resolution,
+      fileName: task.fileName,
+      error: null,
+    });
+
     try {
+      let localUrl: string;
       if (Platform.OS === 'android') {
         const {DownloadModule} = NativeModules;
-        await DownloadModule.playVideo(task.fileName);
+        localUrl = await DownloadModule.getVideoFileUri(task.fileName);
       } else {
-        const localUrl = `file:///storage/emulated/0/Download/CineApp/${task.fileName}`;
-        await Linking.openURL(localUrl);
+        localUrl = `file:///storage/emulated/0/Download/CineApp/${task.fileName}`;
       }
-    } catch (e: any) {
-      console.log('Error opening local video:', e);
-      Alert.alert(
-        'Playback Error',
-        'Could not open the local file with any video player. Would you like to stream/download it online instead?',
-        [
-          {text: 'Cancel', style: 'cancel'},
-          {
-            text: 'Stream Online',
-            onPress: () => {
-              Linking.openURL(task.downloadUrl).catch(err =>
-                console.error('Failed to open URL:', err),
-              );
-            },
-          },
-        ],
+      setOfflinePlayerState(prev =>
+        prev && prev.fileName === task.fileName
+          ? {...prev, url: localUrl, error: null}
+          : prev,
+      );
+    } catch {
+      setOfflinePlayerState(prev =>
+        prev && prev.fileName === task.fileName
+          ? {
+              ...prev,
+              error:
+                'Downloaded file could not be found on device storage.',
+            }
+          : prev,
       );
     }
   };
@@ -504,6 +531,7 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
             <DownloadCard
               task={item}
               onPlay={() => handlePlayOffline(item)}
+              onOpenExternal={() => handleOpenExternal(item)}
               onRemove={() => handleRemove(item.id)}
               onPressMovie={() => handleOpenMovieDetails(item)}
             />
@@ -529,12 +557,49 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
             <DownloadCard
               task={item}
               onPlay={() => handlePlayOffline(item)}
+              onOpenExternal={() => handleOpenExternal(item)}
               onRemove={() => handleRemove(item.id)}
               onPressMovie={() => handleOpenMovieDetails(item)}
             />
           )}
         />
       )}
+
+      {/* Unified In-App Video Player for Downloaded Movies */}
+      <MovieStreamModal
+        visible={offlinePlayerState !== null}
+        streamUrl={offlinePlayerState?.url ?? null}
+        title={offlinePlayerState?.title ?? ''}
+        subtitle={offlinePlayerState?.subtitle}
+        isResolvingStream={
+          Boolean(offlinePlayerState) &&
+          !offlinePlayerState?.url &&
+          !offlinePlayerState?.error
+        }
+        resolvingStatusText="Loading video…"
+        prepError={offlinePlayerState?.error ?? null}
+        onOpenExternal={
+          offlinePlayerState
+            ? () => {
+                const target = {
+                  fileName: offlinePlayerState.fileName,
+                  title: offlinePlayerState.title,
+                };
+                setOfflinePlayerState(null);
+                setExternalTarget(target);
+              }
+            : undefined
+        }
+        onClose={() => setOfflinePlayerState(null)}
+      />
+
+      {/* Open with Other Apps Sheet */}
+      <ExternalPlayerSheet
+        visible={externalTarget !== null}
+        fileName={externalTarget?.fileName ?? null}
+        movieTitle={externalTarget?.title}
+        onClose={() => setExternalTarget(null)}
+      />
     </Container>
   );
 };

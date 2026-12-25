@@ -96,6 +96,19 @@ function raceFirstMatch<T, R>(
   });
 }
 
+function toStreamStatusText(raw?: string): string {
+  const lower = (raw ?? '').toLowerCase();
+  const has = (...words: string[]) => words.some(w => lower.includes(w));
+
+  if (has('retry', 'reconnect')) return 'Reconnecting…';
+  if (has('buffer')) return 'Buffering…';
+  if (has('starting')) return 'Starting video…';
+  if (has('checking', 'source')) return 'Finding video…';
+  if (has('getting', 'available', 'server', 'mirror')) return 'Connecting…';
+
+  return 'Loading…';
+}
+
 function extractResolutionLabel(link: DownloadLink): string | undefined {
   const combined = `${link.resolution || ''} ${link.label || ''}`.toUpperCase();
   if (combined.includes('2160') || combined.includes('4K')) {
@@ -221,11 +234,15 @@ export class DownloadPreparationService {
     mode: 'download' | 'stream' = 'download',
   ): Promise<void> {
     if (this.state.isPreparing) {
-      // Surface the active preparation for download mode; stream mode uses the player UI
-      if (mode === 'download') {
-        this.updateState({isSheetVisible: true});
+      if (mode === 'stream' && this.state.mode === 'stream') {
+        // Supersede older quality request when user taps a new quality quickly
+        this.cancelPreparation();
+      } else {
+        if (mode === 'download') {
+          this.updateState({isSheetVisible: true});
+        }
+        return;
       }
-      return;
     }
 
     this.sessionIdCounter += 1;
@@ -265,8 +282,12 @@ export class DownloadPreparationService {
         return;
       }
       const patch: Partial<DownloadPrepState> = {};
-      if (event.statusText !== this.state.statusText) {
-        patch.statusText = event.statusText;
+      const nextStatus =
+        mode === 'stream'
+          ? toStreamStatusText(event.statusText)
+          : event.statusText;
+      if (nextStatus !== this.state.statusText) {
+        patch.statusText = nextStatus;
       }
       if (
         event.countdownSeconds !== undefined &&
@@ -340,7 +361,9 @@ export class DownloadPreparationService {
           'warn',
         );
         failWith(
-          'Unable to prepare download.\nThis source requires additional verification.',
+          mode === 'stream'
+            ? 'Unable to load this stream.\nTry another quality or open in browser.'
+            : 'Unable to prepare download.\nThis source requires additional verification.',
           originalPortalUrl,
         );
         return;
@@ -661,7 +684,9 @@ export class DownloadPreparationService {
         'warn',
       );
       failWith(
-        'Unable to prepare download.\nThis source requires additional verification.',
+        mode === 'stream'
+          ? 'Unable to load this stream.\nTry another quality or open in browser.'
+          : 'Unable to prepare download.\nThis source requires additional verification.',
         originalPortalUrl,
       );
     } catch (err: any) {
@@ -671,6 +696,11 @@ export class DownloadPreparationService {
       const rawMessage = String(err?.message || '');
       let errorMsg = rawMessage || 'Unable to prepare download.';
       if (
+        mode === 'stream' &&
+        /timeout|timed out|webview initialization/i.test(rawMessage)
+      ) {
+        errorMsg = 'Connection timed out while loading stream. Please retry.';
+      } else if (
         err &&
         (err.type === 'PORTAL_ACCESS_DENIED' ||
           err.type === 'INTERACTIVE_BROWSER_REQUIRED' ||

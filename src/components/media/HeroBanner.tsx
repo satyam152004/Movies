@@ -25,6 +25,7 @@ interface HeroBannerProps {
   resolution?: string;
   isDualAudio?: boolean;
   onPlayPress?: () => void;
+  onWatchNowPress?: () => void;
   onTrailerPress?: () => void;
   onInfoPress?: () => void;
   isWatchlisted?: boolean;
@@ -41,6 +42,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   resolution,
   isDualAudio,
   onPlayPress,
+  onWatchNowPress,
   onTrailerPress,
   onInfoPress,
   isWatchlisted = false,
@@ -115,14 +117,14 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
         </View>
 
         <View style={styles.actions}>
-          {(onTrailerPress || onPlayPress) && (
+          {(onWatchNowPress || onPlayPress || onTrailerPress) && (
             <AppButton
-              title="Trailer"
-              onPress={onTrailerPress || onPlayPress!}
+              title="Watch Now"
+              onPress={onWatchNowPress || onPlayPress || onTrailerPress!}
               variant="primary"
               size="md"
               loading={isTrailerLoading}
-              accessibilityLabel={`Watch trailer for ${title}`}
+              accessibilityLabel={`Watch ${title} now`}
               leftIcon={
                 <Icon name="play" size={18} color={colors.textPrimary} />
               }

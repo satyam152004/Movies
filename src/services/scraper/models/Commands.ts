@@ -3,7 +3,8 @@ export type CommandType =
   | 'SCROLL'
   | 'EXTRACT'
   | 'WAIT'
-  | 'GET_FINGERPRINT';
+  | 'GET_FINGERPRINT'
+  | 'NAVIGATE';
 
 export interface ScraperCommand {
   id: string;

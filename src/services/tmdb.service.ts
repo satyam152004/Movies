@@ -194,6 +194,79 @@ export class TmdbService {
     return promise;
   }
 
+  /**
+   * Cross-checks scraped director & stars against TMDb cast/crew so an
+   * unrelated movie with the same title/year cannot overwrite real metadata.
+   */
+  private verifyTmdbCreditsMatch(
+    movie: {title?: string; director?: string; stars?: string | string[]},
+    enrichedCast?: Array<{name: string}>,
+    enrichedCrew?: Array<{name: string; job: string}>,
+  ): boolean {
+    const normalizeTokens = (raw?: string | string[]): string[] => {
+      const joined = Array.isArray(raw) ? raw.join(',') : raw || '';
+      return joined
+        .split(/[,&/|]+/)
+        .map(s => s.trim().toLowerCase())
+        .filter(s => s.length >= 3 && s !== 'n/a' && s !== 'unknown');
+    };
+
+    const nameMatchesList = (
+      scrapedNames: string[],
+      tmdbNames: string[],
+    ): boolean => {
+      if (scrapedNames.length === 0 || tmdbNames.length === 0) {
+        return true;
+      }
+      const lowerTmdb = tmdbNames.map(n => n.toLowerCase());
+      return scrapedNames.some(scraped =>
+        lowerTmdb.some(
+          tmdb =>
+            tmdb === scraped ||
+            tmdb.includes(scraped) ||
+            scraped.includes(tmdb),
+        ),
+      );
+    };
+
+    const scrapedDirectors = normalizeTokens(movie.director);
+    const tmdbDirectors = (enrichedCrew || [])
+      .filter(c => c.job?.toLowerCase() === 'director' && c.name)
+      .map(c => c.name);
+
+    const scrapedStars = normalizeTokens(movie.stars);
+    const tmdbCastNames = (enrichedCast || [])
+      .map(c => c.name)
+      .filter(Boolean);
+
+    const directorMismatch =
+      scrapedDirectors.length > 0 &&
+      tmdbDirectors.length > 0 &&
+      !nameMatchesList(scrapedDirectors, tmdbDirectors);
+
+    const castMismatch =
+      scrapedStars.length > 0 &&
+      tmdbCastNames.length > 0 &&
+      !nameMatchesList(scrapedStars, tmdbCastNames);
+
+    if (
+      directorMismatch &&
+      (castMismatch ||
+        scrapedStars.length === 0 ||
+        tmdbCastNames.length === 0)
+    ) {
+      return false;
+    }
+    if (
+      castMismatch &&
+      scrapedStars.length >= 2 &&
+      tmdbCastNames.length >= 3
+    ) {
+      return false;
+    }
+    return true;
+  }
+
   private async enrichMovieInternal(movie: MovieDetail): Promise<MovieDetail> {
     const apiKey = await this.getApiKey();
     if (!apiKey) {
@@ -203,9 +276,12 @@ export class TmdbService {
       return movie;
     }
 
-    // Check Cache
+    // Check Cache (reject stale cache if scraped director/stars conflict with cached TMDb credits)
     const cached = await this.getCachedData(movie.url);
-    if (cached) {
+    if (
+      cached &&
+      this.verifyTmdbCreditsMatch(movie, cached.enrichedCast, cached.enrichedCrew)
+    ) {
       console.info(`Using cached enrichment for movie: "${movie.title}"`);
       const mergedStoryline = mergeStoryline(
         movie.storyline,
@@ -327,6 +403,14 @@ export class TmdbService {
           .slice(0, 8);
       }
 
+      // Cross-check TMDb credits against scraped director & stars before applying
+      if (!this.verifyTmdbCreditsMatch(movie, enrichedCast, enrichedCrew)) {
+        console.warn(
+          `[TMDB Validation] Rejected TMDb match (${tmdbId}) for "${movie.title}" — scraped director="${movie.director || ''}" / stars="${movie.stars || ''}" did not match TMDb credits.`,
+        );
+        return movie;
+      }
+
       const overview = details.overview || undefined;
       const rating = details.vote_average || undefined;
       const preferredLanguages = extractLanguageCodes(
@@ -393,9 +477,41 @@ export class TmdbService {
    * Helper to perform matching and score confidence
    */
   public async findTmdbMovie(
-    movie: { title: string; language?: string },
+    movie: { title: string; language?: string; imdbId?: string },
     apiKey: string,
   ): Promise<{id: number; type: 'movie' | 'tv'; confidence: number} | null> {
+    // 0. Exact IMDb ID lookup if available from the scraped page
+    if (movie.imdbId && /^tt\d+$/i.test(movie.imdbId.trim())) {
+      try {
+        const findUrl = `${TMDB_BASE_URL}/find/${movie.imdbId.trim()}?api_key=${apiKey}&external_source=imdb_id`;
+        const findData = await this.testFetch(findUrl);
+        if (
+          Array.isArray(findData?.movie_results) &&
+          findData.movie_results.length > 0
+        ) {
+          return {
+            id: findData.movie_results[0].id,
+            type: 'movie',
+            confidence: 100,
+          };
+        }
+        if (
+          Array.isArray(findData?.tv_results) &&
+          findData.tv_results.length > 0
+        ) {
+          return {
+            id: findData.tv_results[0].id,
+            type: 'tv',
+            confidence: 100,
+          };
+        }
+      } catch (e) {
+        console.warn(
+          '[TMDB] IMDb find lookup failed, falling back to title search',
+          e,
+        );
+      }
+    }
     const rawClean = formatDisplayTitle(movie.title);
     const yearMatch = rawClean.match(/\((\d{4})\)/);
     const year = yearMatch ? yearMatch[1] : undefined;
@@ -450,39 +566,79 @@ export class TmdbService {
           return null;
         }
 
-        const firstResult = results[0];
-        const resultTitle = type === 'movie' ? firstResult.title : firstResult.name;
-        const resultOrgTitle = type === 'movie' ? firstResult.original_title : firstResult.original_name;
-        const resultDate = type === 'movie' ? firstResult.release_date : firstResult.first_air_date;
+        // Prefer a result whose original_language matches the scraped movie's language
+        const langMap: Array<[string, string]> = [
+          ['hindi', 'hi'],
+          ['malayalam', 'ml'],
+          ['tamil', 'ta'],
+          ['telugu', 'te'],
+          ['kannada', 'kn'],
+          ['marathi', 'mr'],
+          ['bengali', 'bn'],
+          ['punjabi', 'pa'],
+          ['english', 'en'],
+          ['spanish', 'es'],
+          ['korean', 'ko'],
+          ['japanese', 'ja'],
+        ];
+        const movieLangLower = (movie.language || '').toLowerCase();
+        const allowsForeignDub =
+          movieLangLower.includes('english') ||
+          movieLangLower.includes('dub');
+        const expectedCodes = langMap
+          .filter(([name]) => movieLangLower.includes(name))
+          .map(([, code]) => code);
+
+        const langMatched =
+          expectedCodes.length > 0
+            ? results.find(
+                (r: any) =>
+                  r.original_language &&
+                  expectedCodes.includes(r.original_language.toLowerCase()),
+              )
+            : null;
+
+        const chosenResult = langMatched || results[0];
+        const resultTitle =
+          type === 'movie' ? chosenResult.title : chosenResult.name;
+        const resultOrgTitle =
+          type === 'movie'
+            ? chosenResult.original_title
+            : chosenResult.original_name;
+        const resultDate =
+          type === 'movie'
+            ? chosenResult.release_date
+            : chosenResult.first_air_date;
+
+        // Guard against attaching a Hollywood/foreign movie to a non-English regional movie
+        const chosenLang = (chosenResult.original_language || '').toLowerCase();
+        if (
+          expectedCodes.length > 0 &&
+          !allowsForeignDub &&
+          chosenLang &&
+          !expectedCodes.includes(chosenLang)
+        ) {
+          return {id: chosenResult.id, type, confidence: 50};
+        }
+
+        if (year && resultDate && resultDate.startsWith(year)) {
+          return {id: chosenResult.id, type, confidence: 95};
+        }
 
         if (
-          year &&
-          resultDate &&
-          resultDate.startsWith(year)
+          (resultTitle &&
+            resultTitle.toLowerCase() === queryTitle.toLowerCase()) ||
+          (resultOrgTitle &&
+            resultOrgTitle.toLowerCase() === queryTitle.toLowerCase())
         ) {
-          return {id: firstResult.id, type, confidence: 95};
+          return {id: chosenResult.id, type, confidence: 90};
         }
 
-        if (
-          (resultTitle && resultTitle.toLowerCase() === queryTitle.toLowerCase()) ||
-          (resultOrgTitle && resultOrgTitle.toLowerCase() === queryTitle.toLowerCase())
-        ) {
-          return {id: firstResult.id, type, confidence: 90};
+        if (langMatched) {
+          return {id: chosenResult.id, type, confidence: 90};
         }
 
-        if (movie.language && firstResult.original_language) {
-          const movieLang = movie.language.toLowerCase();
-          const tmdbLang = firstResult.original_language.toLowerCase();
-          if (
-            (movieLang.includes('hindi') && tmdbLang === 'hi') ||
-            (movieLang.includes('english') && tmdbLang === 'en') ||
-            (movieLang.includes('spanish') && tmdbLang === 'es')
-          ) {
-            return {id: firstResult.id, type, confidence: 90};
-          }
-        }
-
-        return {id: firstResult.id, type, confidence: 70};
+        return {id: chosenResult.id, type, confidence: 70};
       } catch (e) {
         console.warn(`${type} search failed`, e);
         return null;

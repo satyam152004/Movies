@@ -53,12 +53,21 @@ export interface MovieStreamModalProps {
   subtitle?: string;
   qualityOptions?: StreamQualityOption[];
   selectedQualityUrl?: string | null;
+  selectedSourceLink?: DownloadLink;
   onSelectQuality?: (link: DownloadLink) => void;
+  qualitySwitchFailedNonce?: number;
+  onPlaybackTimeChange?: (seconds: number) => void;
+  onQualitySwitchRollback?: (fallback: {
+    url: string;
+    subtitle?: string;
+    sourceLink?: DownloadLink;
+  }) => void;
   isResolvingStream?: boolean;
   resolvingStatusText?: string | null;
   prepError?: string | null;
   blockedBrowserUrl?: string | null;
   onRetryPrep?: () => void;
+  onOpenExternal?: () => void;
   onClose: () => void;
 }
 
@@ -165,12 +174,17 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
   subtitle,
   qualityOptions = [],
   selectedQualityUrl = null,
+  selectedSourceLink,
   onSelectQuality,
+  qualitySwitchFailedNonce = 0,
+  onPlaybackTimeChange,
+  onQualitySwitchRollback,
   isResolvingStream = false,
   resolvingStatusText = null,
   prepError = null,
   blockedBrowserUrl = null,
   onRetryPrep,
+  onOpenExternal,
   onClose,
 }) => {
   const {width: winW, height: winH} = useWindowDimensions();
@@ -188,9 +202,24 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
   const seekLockUntilRef = useRef<number>(0);
   const lastRequestedSeekRef = useRef<number>(0);
   const seekNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevStreamRef = useRef<{
+    url: string;
+    subtitle?: string;
+    sourceLink?: DownloadLink;
+  } | null>(null);
+  const rollbackTargetRef = useRef<{
+    url: string;
+    subtitle?: string;
+    sourceLink?: DownloadLink;
+    resumeTime: number;
+  } | null>(null);
+  const pendingResumeTimeRef = useRef<number | null>(null);
+  const isRollingBackRef = useRef<boolean>(false);
+  const switchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [paused, setPaused] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
+  const [isQualitySwitching, setIsQualitySwitching] = useState(false);
   const [isStreamSeekable, setIsStreamSeekable] = useState(true);
   const [seekNotice, setSeekNotice] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
@@ -339,6 +368,9 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
     scheduleAutoHide();
   }, [scheduleAutoHide]);
 
+  const revealRef = useRef(revealControls);
+  revealRef.current = revealControls;
+
   const showHud = useCallback((nextHud: HudState, autoClearMs = 900) => {
     if (hudTimerRef.current) {
       clearTimeout(hudTimerRef.current);
@@ -450,12 +482,14 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
       },
     );
 
+    const isLandscape = stageW >= stageH;
     const rafId = requestAnimationFrame(() => {
-      OrientationModule?.lockToLandscape?.();
-      OrientationModule?.setImmersiveMode?.(true);
+      // Follow how the phone is held (system auto-rotate / portrait by default)
+      OrientationModule?.unlockOrientation?.();
+      OrientationModule?.setImmersiveMode?.(isLandscape);
     });
     immersiveTimerRef.current = setTimeout(() => {
-      OrientationModule?.setImmersiveMode?.(true);
+      OrientationModule?.setImmersiveMode?.(isLandscape);
     }, 150);
 
     return () => {
@@ -502,6 +536,13 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
     if (!visible) {
       return;
     }
+    OrientationModule?.setImmersiveMode?.(stageW >= stageH);
+  }, [visible, stageW, stageH]);
+
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
     const sub = AppState.addEventListener('change', nextState => {
       if (nextState !== 'active') {
         setPaused(true);
@@ -511,33 +552,31 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
     return () => sub.remove();
   }, [visible]);
 
-  useEffect(() => {
-    if (!visible) {
-      return;
-    }
-    const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (isInfoVisible) {
-        setIsInfoVisible(false);
-        return true;
-      }
-      if (isRatioVisible) {
-        setIsRatioVisible(false);
-        return true;
-      }
-      if (activePopup) {
-        setActivePopup(null);
-        return true;
-      }
-      if (isLocked) {
-        revealControls();
-        return true;
-      }
-      onClose();
+  const handleBackPress = useCallback(() => {
+    if (isInfoVisible) {
+      setIsInfoVisible(false);
       return true;
-    });
-    return () => backSub.remove();
+    }
+    if (isRatioVisible) {
+      setIsRatioVisible(false);
+      return true;
+    }
+    if (activePopup) {
+      setActivePopup(null);
+      return true;
+    }
+    if (isLocked) {
+      revealControls();
+      return true;
+    }
+    if (stateRef.current.winW > stateRef.current.winH) {
+      OrientationModule?.lockToPortrait?.();
+      revealControls();
+      return true;
+    }
+    onClose();
+    return true;
   }, [
-    visible,
     isInfoVisible,
     isRatioVisible,
     activePopup,
@@ -546,10 +585,41 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
     onClose,
   ]);
 
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+    const backSub = BackHandler.addEventListener(
+      'hardwareBackPress',
+      handleBackPress,
+    );
+    return () => backSub.remove();
+  }, [visible, handleBackPress]);
+
   const handleLoad = useCallback((data: OnLoadData) => {
+    if (switchTimeoutRef.current) {
+      clearTimeout(switchTimeoutRef.current);
+      switchTimeoutRef.current = null;
+    }
     setIsBuffering(false);
+    setIsQualitySwitching(false);
+    const willResume = (pendingResumeTimeRef.current ?? 0) > 0;
+    if (!willResume) {
+      rollbackTargetRef.current = null;
+    }
     setErrorMessage(null);
     setDuration(data.duration || 0);
+    if (
+      pendingResumeTimeRef.current !== null &&
+      pendingResumeTimeRef.current > 0
+    ) {
+      const resumeTo = pendingResumeTimeRef.current;
+      pendingResumeTimeRef.current = null;
+      lastRequestedSeekRef.current = resumeTo;
+      seekLockUntilRef.current = Date.now() + 900;
+      videoRef.current?.seek(resumeTo);
+      setCurrentTime(resumeTo);
+    }
     if (data.naturalSize?.width && data.naturalSize?.height) {
       setNaturalSize({
         width: data.naturalSize.width,
@@ -587,6 +657,68 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
     }, 2600);
   }, []);
 
+  useEffect(() => {
+    if (qualitySwitchFailedNonce > 0) {
+      showSeekNotice("Couldn't change quality");
+    }
+  }, [qualitySwitchFailedNonce, showSeekNotice]);
+
+  // Handle seamless quality swap: capture currentTime at the exact swap moment,
+  // retain previous stream for rollback until the new quality starts playing, and guard with timeout.
+  useEffect(() => {
+    const clearSwitchTimer = () => {
+      if (switchTimeoutRef.current) {
+        clearTimeout(switchTimeoutRef.current);
+        switchTimeoutRef.current = null;
+      }
+    };
+
+    if (!visible || !streamUrl) {
+      clearSwitchTimer();
+      if (!visible) {
+        prevStreamRef.current = null;
+        rollbackTargetRef.current = null;
+        pendingResumeTimeRef.current = null;
+        isRollingBackRef.current = false;
+        setIsQualitySwitching(false);
+      }
+      return;
+    }
+
+    const prev = prevStreamRef.current;
+    if (prev && prev.url !== streamUrl) {
+      clearSwitchTimer();
+      const resumeAt = stateRef.current.currentTime || 0;
+      if (isRollingBackRef.current) {
+        isRollingBackRef.current = false;
+        setIsQualitySwitching(true);
+      } else {
+        rollbackTargetRef.current ??= {
+          ...prev,
+          resumeTime: resumeAt,
+        };
+        pendingResumeTimeRef.current = resumeAt > 1 ? resumeAt : null;
+        setIsQualitySwitching(true);
+        switchTimeoutRef.current = setTimeout(() => {
+          const fallback = rollbackTargetRef.current;
+          if (fallback && onQualitySwitchRollback) {
+            rollbackTargetRef.current = null;
+            isRollingBackRef.current = true;
+            pendingResumeTimeRef.current =
+              fallback.resumeTime > 1 ? fallback.resumeTime : null;
+            onQualitySwitchRollback(fallback);
+          }
+        }, 12000);
+      }
+    }
+
+    prevStreamRef.current = {
+      url: streamUrl,
+      subtitle,
+      sourceLink: selectedSourceLink,
+    };
+  }, [visible, streamUrl, subtitle, selectedSourceLink, onQualitySwitchRollback]);
+
   const commitSeek = useCallback(
     (targetSeconds: number) => {
       const dur = stateRef.current.duration || 0;
@@ -617,9 +749,10 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
     (data: OnProgressData) => {
       if (!isSeeking && Date.now() >= seekLockUntilRef.current) {
         setCurrentTime(data.currentTime);
+        onPlaybackTimeChange?.(data.currentTime);
       }
     },
-    [isSeeking],
+    [isSeeking, onPlaybackTimeChange],
   );
 
   const handleSeekBy = useCallback(
@@ -641,7 +774,9 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
     setIsLocked(prev => {
       const next = !prev;
       if (next) {
-        if (stateRef.current.winW >= stateRef.current.winH) {
+        if (OrientationModule?.lockCurrentOrientation) {
+          OrientationModule.lockCurrentOrientation();
+        } else if (stateRef.current.winW >= stateRef.current.winH) {
           OrientationModule?.lockToLandscape?.();
         } else {
           OrientationModule?.lockToPortrait?.();
@@ -653,6 +788,18 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
     });
     revealControls();
   }, [revealControls]);
+
+  const handleToggleRotate = useCallback(() => {
+    if (isLocked) {
+      return;
+    }
+    if (stateRef.current.winW >= stateRef.current.winH) {
+      OrientationModule?.lockToPortrait?.();
+    } else {
+      OrientationModule?.lockToLandscape?.();
+    }
+    revealControls();
+  }, [isLocked, revealControls]);
 
   // Stage Gesture Responder (brightness, volume, horizontal seek, pinch zoom, double-tap, long-press 2x)
   const gestureSessionRef = useRef<{
@@ -863,7 +1010,7 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
             setControlsVisible(false);
             clearHideTimer();
           } else {
-            revealControls();
+            revealRef.current();
           }
           return;
         }
@@ -911,7 +1058,7 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
             setControlsVisible(false);
             clearHideTimer();
           } else {
-            revealControls();
+            revealRef.current();
           }
         }, side === 'center' ? 0 : 220);
       },
@@ -965,7 +1112,6 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
         const target = ratio * dur;
         commitSeek(target);
         setIsSeeking(false);
-        scheduleAutoHide();
       },
       onPanResponderTerminate: evt => {
         const dur = stateRef.current.duration;
@@ -978,10 +1124,14 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
         );
         commitSeek(ratio * dur);
         setIsSeeking(false);
-        scheduleAutoHide();
       },
     }),
   ).current;
+
+  const isLoading =
+    (isBuffering || (isResolvingStream && !streamUrl)) &&
+    !errorMessage &&
+    !prepError;
 
   const displayedTime = isSeeking ? seekPreviewTime : currentTime;
   const progressRatio =
@@ -1013,8 +1163,14 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
       statusBarTranslucent
       {...(Platform.OS === 'android' ? {navigationBarTranslucent: true} : {})}
       supportedOrientations={['portrait', 'landscape']}
-      onRequestClose={onClose}>
-      <StatusBar hidden={visible} animated barStyle="light-content" />
+      onRequestClose={handleBackPress}>
+      <StatusBar
+        hidden={visible && stageW >= stageH}
+        animated
+        barStyle="light-content"
+        translucent
+        backgroundColor="transparent"
+      />
       <View
         style={styles.root}
         onLayout={e => {
@@ -1061,6 +1217,20 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
               onProgress={handleProgress}
               onSeek={e => {
                 seekLockUntilRef.current = 0;
+                const fallback = rollbackTargetRef.current;
+                rollbackTargetRef.current = null;
+                if (
+                  fallback &&
+                  onQualitySwitchRollback &&
+                  lastRequestedSeekRef.current > 10 &&
+                  e.currentTime < 1.5
+                ) {
+                  isRollingBackRef.current = true;
+                  pendingResumeTimeRef.current = fallback.resumeTime;
+                  onQualitySwitchRollback(fallback);
+                  showSeekNotice("Couldn't change quality");
+                  return;
+                }
                 if (
                   lastRequestedSeekRef.current > 10 &&
                   typeof e.currentTime === 'number' &&
@@ -1090,7 +1260,21 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
               }}
               onError={e => {
                 console.warn('[MovieStreamModal] Video playback error:', e);
+                if (switchTimeoutRef.current) {
+                  clearTimeout(switchTimeoutRef.current);
+                  switchTimeoutRef.current = null;
+                }
+                const fallback = rollbackTargetRef.current;
+                if (fallback && onQualitySwitchRollback) {
+                  rollbackTargetRef.current = null;
+                  isRollingBackRef.current = true;
+                  pendingResumeTimeRef.current =
+                    fallback.resumeTime > 1 ? fallback.resumeTime : null;
+                  onQualitySwitchRollback(fallback);
+                  return;
+                }
                 setIsBuffering(false);
+                setIsQualitySwitching(false);
                 setErrorMessage(
                   'Unable to stream this link directly. Try another server or open it in your browser.',
                 );
@@ -1187,16 +1371,16 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
           </View>
         ) : null}
 
-        {(isBuffering || (isResolvingStream && !streamUrl)) &&
-        !errorMessage &&
-        !prepError ? (
+        {isLoading ? (
           <View style={styles.bufferingOverlay} pointerEvents="none">
             <ActivityIndicator size="large" color={colors.accentPrimary} />
-            <Text style={styles.bufferingText}>
-              {isResolvingStream && !streamUrl
-                ? resolvingStatusText || 'Connecting to stream…'
-                : 'Buffering stream…'}
-            </Text>
+            {!isQualitySwitching ? (
+              <Text style={styles.bufferingText}>
+                {isResolvingStream && !streamUrl
+                  ? resolvingStatusText || 'Connecting to stream…'
+                  : 'Buffering stream…'}
+              </Text>
+            ) : null}
           </View>
         ) : null}
 
@@ -1228,7 +1412,14 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
                 activeOpacity={0.8}>
                 <Text style={styles.retryBtnText}>Retry</Text>
               </TouchableOpacity>
-              {streamUrl || blockedBrowserUrl ? (
+              {onOpenExternal ? (
+                <TouchableOpacity
+                  style={styles.browserBtn}
+                  onPress={onOpenExternal}
+                  activeOpacity={0.8}>
+                  <Text style={styles.browserBtnText}>Open with Other Apps</Text>
+                </TouchableOpacity>
+              ) : streamUrl || blockedBrowserUrl ? (
                 <TouchableOpacity
                   style={styles.browserBtn}
                   onPress={() =>
@@ -1265,7 +1456,19 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
 
         {/* Unlocked Full Player Chrome */}
         {controlsVisible && !isLocked && !errorMessage ? (
-          <View style={styles.controlsOverlay} pointerEvents="box-none">
+          <View
+            style={[
+              styles.controlsOverlay,
+              stageH > stageW && {
+                paddingTop:
+                  (Platform.OS === 'android'
+                    ? StatusBar.currentHeight || 28
+                    : 48) + 8,
+                paddingHorizontal: 16,
+                paddingBottom: Platform.OS === 'android' ? 24 : 34,
+              },
+            ]}
+            pointerEvents="box-none">
             <LinearGradient
               pointerEvents="none"
               colors={['rgba(0,0,0,0.78)', 'rgba(0,0,0,0.32)', 'transparent']}
@@ -1281,17 +1484,19 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
             <View style={styles.topBar}>
               <TouchableOpacity
                 style={styles.headerBackBtn}
-                onPress={onClose}
+                onPress={handleBackPress}
                 hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
                 accessibilityRole="button"
-                accessibilityLabel="Close stream player">
+                accessibilityLabel="Back">
                 <Icon name="chevron-back" size={22} color={colors.textPrimary} />
               </TouchableOpacity>
               <Text style={styles.titleText} numberOfLines={1}>
                 {displayTitle}
               </Text>
               <View style={styles.headerRight}>
-                <Text style={styles.clockText}>{clockText}</Text>
+                {stageW >= stageH ? (
+                  <Text style={styles.clockText}>{clockText}</Text>
+                ) : null}
                 {qualityOptions.length > 0 && onSelectQuality ? (
                   <TouchableOpacity
                     style={[
@@ -1353,7 +1558,8 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
                 <Text style={styles.seekDeltaText}>-10s</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={styles.playPauseBtn}
+                style={[styles.playPauseBtn, isLoading && {opacity: 0}]}
+                disabled={isLoading}
                 onPress={() => {
                   setPaused(p => !p);
                   revealControls();
@@ -1411,7 +1617,10 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
 
               <View style={styles.toolbarRow}>
                 <TouchableOpacity
-                  style={styles.toolbarBtn}
+                  style={[
+                    styles.toolbarBtn,
+                    stageH > stageW && styles.toolbarBtnStacked,
+                  ]}
                   onPress={handleToggleLock}
                   activeOpacity={0.8}
                   accessibilityRole="button"
@@ -1425,7 +1634,10 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={styles.toolbarBtn}
+                  style={[
+                    styles.toolbarBtn,
+                    stageH > stageW && styles.toolbarBtnStacked,
+                  ]}
                   onPress={() =>
                     setActivePopup(prev => (prev === 'audio' ? null : 'audio'))
                   }
@@ -1451,7 +1663,10 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={styles.toolbarBtn}
+                  style={[
+                    styles.toolbarBtn,
+                    stageH > stageW && styles.toolbarBtnStacked,
+                  ]}
                   onPress={() =>
                     setActivePopup(prev =>
                       prev === 'subtitles' ? null : 'subtitles',
@@ -1481,7 +1696,10 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={styles.toolbarBtn}
+                  style={[
+                    styles.toolbarBtn,
+                    stageH > stageW && styles.toolbarBtnStacked,
+                  ]}
                   onPress={() =>
                     setActivePopup(prev => (prev === 'speed' ? null : 'speed'))
                   }
@@ -1508,7 +1726,10 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={styles.toolbarBtn}
+                  style={[
+                    styles.toolbarBtn,
+                    stageH > stageW && styles.toolbarBtnStacked,
+                  ]}
                   onPress={() => {
                     setActivePopup(null);
                     setIsRatioVisible(true);
@@ -1533,6 +1754,27 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
                     ]}>
                     Ratio
                   </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.toolbarBtn,
+                    stageH > stageW && styles.toolbarBtnStacked,
+                  ]}
+                  onPress={handleToggleRotate}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Rotate screen">
+                  <Icon
+                    name={
+                      stageW >= stageH
+                        ? 'phone-portrait-outline'
+                        : 'phone-landscape-outline'
+                    }
+                    size={18}
+                    color={colors.textPrimary}
+                  />
+                  <Text style={styles.toolbarLabel}>Rotate</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -1566,6 +1808,22 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
             <ScrollView showsVerticalScrollIndicator={false}>
               {activePopup === 'settings' ? (
                 <>
+                  {onOpenExternal ? (
+                    <TouchableOpacity
+                      style={styles.popupRow}
+                      onPress={() => {
+                        setActivePopup(null);
+                        setPaused(true);
+                        onOpenExternal();
+                      }}>
+                      <Text style={styles.popupRowText}>Open with Other Apps</Text>
+                      <Icon
+                        name="open-outline"
+                        size={18}
+                        color={colors.textMeta}
+                      />
+                    </TouchableOpacity>
+                  ) : null}
                   <TouchableOpacity
                     style={styles.popupRow}
                     onPress={() => setActivePopup('sleep')}>
@@ -1913,9 +2171,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 22,
-    backgroundColor: 'rgba(16, 18, 23, 0.85)',
-    borderWidth: 1,
-    borderColor: colors.accentPrimary,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
   },
   rippleLeft: {
     left: '16%',
@@ -1954,9 +2210,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 22,
-    backgroundColor: 'rgba(16, 18, 23, 0.88)',
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
   },
   hudBarTrack: {
     width: 96,
@@ -1981,9 +2235,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 16,
-    backgroundColor: 'rgba(16, 18, 23, 0.88)',
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
   },
   hudSeekMain: {
     ...typography.tokens.cardTitle,
@@ -2137,8 +2389,6 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     marginLeft: -7,
     backgroundColor: colors.textPrimary,
-    borderWidth: 2,
-    borderColor: colors.accentPrimary,
   },
   toolbarRow: {
     flexDirection: 'row',
@@ -2153,6 +2403,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: radius.sm,
+  },
+  toolbarBtnStacked: {
+    flex: 1,
+    flexDirection: 'column',
+    gap: 4,
+    paddingHorizontal: 0,
   },
   toolbarLabel: {
     ...typography.tokens.metaMedium,

@@ -649,6 +649,13 @@ export function getAgentCommandAPI(): string {
                   nodeToClick.dispatchEvent(new PointerEvent('pointerup', opts));
                   nodeToClick.dispatchEvent(new MouseEvent('mouseup', opts));
                   
+                  if (
+                    nodeToClick.tagName &&
+                    nodeToClick.tagName.toUpperCase() === 'A' &&
+                    nodeToClick.getAttribute('target') === '_blank'
+                  ) {
+                    nodeToClick.removeAttribute('target');
+                  }
                   nodeToClick.click();
                   
                   // Restore window.open after short delay
@@ -689,6 +696,9 @@ export function getAgentCommandAPI(): string {
                 reason: 'target_not_found'
               }));
               return false;
+            } else if (cmd.type === 'NAVIGATE' && (cmd.href || cmd.url)) {
+              window.location.href = cmd.href || cmd.url;
+              return true;
             } else if (cmd.type === 'SCROLL') {
               window.scrollBy({ top: 300, behavior: 'smooth' });
               return true;

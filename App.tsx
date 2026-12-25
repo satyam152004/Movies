@@ -65,6 +65,9 @@ function App(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [screen, setScreen] = useState<ActiveScreen>('main');
   const [selectedMovie, setSelectedMovie] = useState<MovieDetail | null>(null);
+  const [autoPlayStreamUrl, setAutoPlayStreamUrl] = useState<string | null>(
+    null,
+  );
   const [collectionParams, setCollectionParams] = useState<{
     title: string;
     items: CatalogItem[];
@@ -501,7 +504,11 @@ function App(): React.JSX.Element {
     return () => backHandler.remove();
   }, [goBack]);
 
-  const handleSelectItem = async (item: CatalogItem) => {
+  const handleSelectItem = async (
+    item: CatalogItem,
+    options?: {autoPlayStream?: boolean},
+  ) => {
+    setAutoPlayStreamUrl(options?.autoPlayStream ? item.url : null);
     detailRequestIdRef.current += 1;
     const requestId = detailRequestIdRef.current;
 
@@ -613,6 +620,9 @@ function App(): React.JSX.Element {
           <HomeScreen
             items={catalogItems}
             onSelectItem={handleSelectItem}
+            onWatchNowItem={item =>
+              handleSelectItem(item, {autoPlayStream: true})
+            }
             onExplorePress={() => setActiveTab('search')}
             onLoadMore={loadMoreCatalogHook}
             isLoading={catalogStatus === 'loading'}
@@ -837,6 +847,10 @@ function App(): React.JSX.Element {
           movie={displayMovie}
           onBack={goBack}
           onSelectItem={handleSelectItem}
+          autoPlayStream={Boolean(
+            autoPlayStreamUrl && displayMovie.url === autoPlayStreamUrl,
+          )}
+          onAutoPlayHandled={() => setAutoPlayStreamUrl(null)}
           onRetryLoad={() => {
             if (displayMovie) {
               handleSelectItem({

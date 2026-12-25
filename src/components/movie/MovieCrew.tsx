@@ -17,12 +17,36 @@ export const MovieCrew: React.FC<MovieCrewProps> = ({
   crew,
   fallbackDirector,
 }) => {
-  const displayCrew =
+  const rawCrew =
     crew && crew.length > 0
       ? crew
       : fallbackDirector
-      ? [{name: fallbackDirector, job: 'Director'}]
-      : [];
+        ? [{name: fallbackDirector, job: 'Director'}]
+        : [];
+
+  // Merge duplicate people who hold multiple roles (e.g. Director + Producer)
+  const displayCrew = React.useMemo(() => {
+    const byName = new Map<string, {name: string; jobs: string[]}>();
+    for (const member of rawCrew) {
+      const cleanName = member.name?.trim();
+      if (!cleanName) continue;
+      const key = cleanName.toLowerCase();
+      const formattedJob =
+        member.job.charAt(0).toUpperCase() + member.job.slice(1).toLowerCase();
+      const existing = byName.get(key);
+      if (existing) {
+        if (!existing.jobs.includes(formattedJob)) {
+          existing.jobs.push(formattedJob);
+        }
+      } else {
+        byName.set(key, {name: cleanName, jobs: [formattedJob]});
+      }
+    }
+    return Array.from(byName.values()).map(entry => ({
+      name: entry.name,
+      job: entry.jobs.join(', '),
+    }));
+  }, [rawCrew]);
 
   if (displayCrew.length === 0) {
     return null;
@@ -32,9 +56,9 @@ export const MovieCrew: React.FC<MovieCrewProps> = ({
     <View style={styles.container}>
       <Text style={movieStyles.sectionTitle}>Crew</Text>
       <View style={styles.content}>
-        {displayCrew.map((member, idx) => (
-          <View key={idx} style={styles.crewItem}>
-            <Text style={styles.crewJob}>{member.job.charAt(0).toUpperCase() + member.job.slice(1).toLowerCase()}</Text>
+        {displayCrew.map(member => (
+          <View key={member.name} style={styles.crewItem}>
+            <Text style={styles.crewJob}>{member.job}</Text>
             <Text style={styles.crewName} numberOfLines={1}>
               {member.name}
             </Text>

@@ -22,6 +22,7 @@ export const DownloadPreparationPill: React.FC<
   DownloadPreparationPillProps
 > = ({prepState, onPress, onCancel}) => {
   const shouldShow =
+    prepState.mode !== 'stream' &&
     !prepState.isSheetVisible &&
     Boolean(prepState.movie) &&
     (prepState.isPreparing || Boolean(prepState.error));

@@ -1,4 +1,4 @@
-import React, {useMemo, useState, useRef} from 'react';
+import React, {useCallback, useEffect, useMemo, useState, useRef} from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -12,7 +12,7 @@ import {
   RefreshControl,
   Image,
 } from 'react-native';
-import {CatalogItem, TrailerVideo} from '../data/models';
+import {CatalogItem, DownloadLink, TrailerVideo} from '../data/models';
 import LinearGradient from 'react-native-linear-gradient';
 import {colors, radius, spacing, typography, layout} from '../theme';
 import {HeroBanner, HERO_HEIGHT} from '../components/media/HeroBanner';
@@ -26,6 +26,13 @@ import {
   ListFooterSkeleton,
 } from '../components/feedback/Skeletons';
 import {TrailerPlayerModal} from '../components/media/TrailerPlayerModal';
+import {MovieStreamModal} from '../components/media/MovieStreamModal';
+import {getStreamQualityOptions} from '../components/movie/MovieDownloads';
+import {ScraperService} from '../services/scraper.service';
+import {
+  DownloadPreparationService,
+  DownloadPrepState,
+} from '../services/downloadPreparation.service';
 import {SectionHeader} from '../components/layout/SectionHeader';
 import {MovieCard} from '../components/cards/MovieCard';
 import {EmptyState} from '../components/feedback/EmptyState';
@@ -83,6 +90,7 @@ const HOME_SECTION_CONFIG: SectionConfig[] = [
 interface HomeScreenProps {
   items: CatalogItem[];
   onSelectItem: (item: CatalogItem) => void;
+  onWatchNowItem?: (item: CatalogItem) => void;
   onExplorePress?: () => void;
   onLoadMore?: () => void;
   isLoadingMore?: boolean;
@@ -106,6 +114,7 @@ interface HomeScreenProps {
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   items,
   onSelectItem,
+  onWatchNowItem,
   onExplorePress,
   onLoadMore,
   isLoadingMore = false,
@@ -203,6 +212,125 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   } | null>(null);
   const [isTrailerLoading, setIsTrailerLoading] = useState(false);
   const heroTrailerReqRef = useRef(0);
+
+  const [homeStreamState, setHomeStreamState] = useState<{
+    url: string | null;
+    title: string;
+    subtitle?: string;
+    sourceLink?: DownloadLink;
+    movieUrl: string;
+    imageUrl?: string;
+  } | null>(null);
+  const [homeStreamLinks, setHomeStreamLinks] = useState<DownloadLink[]>([]);
+  const [homeStreamDetailError, setHomeStreamDetailError] = useState<
+    string | null
+  >(null);
+  const [isFetchingHomeStreamDetail, setIsFetchingHomeStreamDetail] =
+    useState(false);
+  const [homePrepState, setHomePrepState] = useState<DownloadPrepState>(() =>
+    DownloadPreparationService.getInstance().getState(),
+  );
+  const heroWatchReqRef = useRef(0);
+
+  useEffect(() => {
+    return DownloadPreparationService.getInstance().subscribe(setHomePrepState);
+  }, []);
+
+  const homeStreamQualityOptions = useMemo(
+    () => getStreamQualityOptions(homeStreamLinks),
+    [homeStreamLinks],
+  );
+
+  const startHomeStreamLink = useCallback(
+    async (
+      targetMovie: {title: string; url: string; imageUrl?: string},
+      link: DownloadLink,
+    ) => {
+      const prep = DownloadPreparationService.getInstance();
+      setHomeStreamDetailError(null);
+      setHomeStreamState(prev => ({
+        url: prev?.url ?? null,
+        title: targetMovie.title,
+        subtitle: link.resolution || link.label,
+        sourceLink: link,
+        movieUrl: targetMovie.url,
+        imageUrl: targetMovie.imageUrl,
+      }));
+
+      await prep.startPreparation(
+        targetMovie,
+        link,
+        (resolvedTitle, _size, resolvedUrl, _img, _pageUrl, resolution) => {
+          setHomeStreamState(prev =>
+            prev
+              ? {
+                  ...prev,
+                  url: resolvedUrl,
+                  title: resolvedTitle,
+                  subtitle: resolution || link.resolution || prev.subtitle,
+                  sourceLink: link,
+                }
+              : null,
+          );
+        },
+        'stream',
+      );
+    },
+    [],
+  );
+
+  const handleHeroWatchNowPress = useCallback(async () => {
+    if (!featuredMovie) {
+      return;
+    }
+    const reqId = ++heroWatchReqRef.current;
+    const movieTitle = featuredGroup?.title || featuredMovie.title;
+    const movieImage = featuredGroup?.imageUrl || featuredMovie.imageUrl;
+
+    setHomeStreamDetailError(null);
+    setHomeStreamLinks([]);
+    setIsFetchingHomeStreamDetail(true);
+    setHomeStreamState({
+      url: null,
+      title: movieTitle,
+      movieUrl: featuredMovie.url,
+      imageUrl: movieImage,
+    });
+
+    try {
+      const details = await ScraperService.getInstance().scrapeMovieDetail(
+        featuredMovie.url,
+      );
+      if (reqId !== heroWatchReqRef.current) {
+        return;
+      }
+      setIsFetchingHomeStreamDetail(false);
+      const links = details?.downloadLinks || [];
+      setHomeStreamLinks(links);
+      const options = getStreamQualityOptions(links);
+      if (options.length === 0) {
+        setHomeStreamDetailError('No streamable sources found for this title.');
+        return;
+      }
+      const preferred =
+        options.find(opt => opt.isRecommended) ||
+        options.find(opt => opt.resolution.startsWith('720p')) ||
+        options.find(opt => opt.resolution.startsWith('1080p')) ||
+        options[0];
+      await startHomeStreamLink(
+        {title: movieTitle, url: featuredMovie.url, imageUrl: movieImage},
+        preferred.link,
+      );
+    } catch {
+      if (reqId !== heroWatchReqRef.current) {
+        return;
+      }
+      setIsFetchingHomeStreamDetail(false);
+      setHomeStreamDetailError(
+        'Unable to load stream sources. Please try again.',
+      );
+    }
+  }, [featuredMovie, featuredGroup, startHomeStreamLink]);
 
   const handleHeroTrailerPress = async () => {
     if (!featuredMovie) return;
@@ -616,6 +744,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             rating={featuredGroup?.rating || featuredMovie?.rating}
             resolution={featuredMovie?.resolution}
             isDualAudio={featuredMovie?.isDualAudio}
+            onWatchNowPress={handleHeroWatchNowPress}
             onPlayPress={handleHeroTrailerPress}
             onTrailerPress={handleHeroTrailerPress}
             isTrailerLoading={isTrailerLoading}
@@ -979,6 +1108,59 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           }}
         />
       )}
+
+      {/* Direct Hero Watch Now Stream Modal */}
+      <MovieStreamModal
+        visible={homeStreamState !== null}
+        streamUrl={homeStreamState?.url ?? null}
+        title={homeStreamState?.title ?? ''}
+        subtitle={homeStreamState?.subtitle}
+        qualityOptions={homeStreamQualityOptions}
+        selectedQualityUrl={homeStreamState?.sourceLink?.url ?? null}
+        selectedSourceLink={homeStreamState?.sourceLink}
+        onSelectQuality={link => {
+          if (homeStreamState) {
+            startHomeStreamLink(
+              {
+                title: homeStreamState.title,
+                url: homeStreamState.movieUrl,
+                imageUrl: homeStreamState.imageUrl,
+              },
+              link,
+            );
+          }
+        }}
+        isResolvingStream={
+          !homeStreamState?.url &&
+          (isFetchingHomeStreamDetail ||
+            (homePrepState.mode === 'stream' && homePrepState.isPreparing))
+        }
+        resolvingStatusText={
+          isFetchingHomeStreamDetail
+            ? 'Finding video…'
+            : homePrepState.mode === 'stream'
+              ? homePrepState.statusText
+              : null
+        }
+        prepError={
+          homeStreamDetailError ||
+          (homePrepState.mode === 'stream' ? homePrepState.error : null)
+        }
+        blockedBrowserUrl={
+          homePrepState.mode === 'stream'
+            ? homePrepState.blockedBrowserUrl
+            : null
+        }
+        onRetryPrep={handleHeroWatchNowPress}
+        onClose={() => {
+          heroWatchReqRef.current += 1;
+          setIsFetchingHomeStreamDetail(false);
+          if (homePrepState.mode === 'stream' && homePrepState.isPreparing) {
+            DownloadPreparationService.getInstance().cancelPreparation();
+          }
+          setHomeStreamState(null);
+        }}
+      />
     </View>
   );
 };
