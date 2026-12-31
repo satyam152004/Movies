@@ -1,8 +1,10 @@
 import React from 'react';
 import {View, StyleSheet, Image, Animated, Dimensions} from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
+import Icon from 'react-native-vector-icons/Ionicons';
 import {MovieDetail} from '../../data/models';
 import {colors} from '../../theme';
+import {useRetryableImage} from '../../hooks/useRetryableImage';
 
 const {height: SCREEN_HEIGHT} = Dimensions.get('window');
 const HERO_HEIGHT = SCREEN_HEIGHT * 0.5;
@@ -13,6 +15,9 @@ interface MovieHeroProps {
 }
 
 export const MovieHero: React.FC<MovieHeroProps> = ({movie, scrollY}) => {
+  const heroUri = movie.backdropUrl || movie.imageUrl;
+  const {imageKey, hasValidImage, markFailed} = useRetryableImage(heroUri);
+
   // Parallax backdrop scale
   const scale = scrollY.interpolate({
     inputRange: [-100, 0, HERO_HEIGHT],
@@ -37,14 +42,22 @@ export const MovieHero: React.FC<MovieHeroProps> = ({movie, scrollY}) => {
             transform: [{translateY}, {scale}],
           },
         ]}>
-        {movie.backdropUrl || movie.imageUrl ? (
+        {hasValidImage ? (
           <Image
-            source={{uri: movie.backdropUrl || movie.imageUrl}}
+            key={imageKey}
+            source={{uri: heroUri}}
             style={styles.backdropImage}
             resizeMode="cover"
+            onError={markFailed}
           />
         ) : (
-          <View style={styles.backdropPlaceholder} />
+          <View style={styles.backdropPlaceholder}>
+            <Icon
+              name="film-outline"
+              size={40}
+              color={colors.textMutedAccessible}
+            />
+          </View>
         )}
       </Animated.View>
 
@@ -93,6 +106,8 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     backgroundColor: colors.bgSurfaceHover,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   gradientTop: {
     position: 'absolute',

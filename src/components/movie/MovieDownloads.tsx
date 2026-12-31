@@ -14,7 +14,7 @@ import {
   StatusBar,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {colors, radius, typography} from '../../theme';
+import {colors, MIN_TOUCH_SIZE, radius, typography} from '../../theme';
 import {AppButton} from '../buttons/AppButton';
 import {DownloadLink, MovieDetail} from '../../data/models';
 import {
@@ -1208,7 +1208,10 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
   closeBtn: {
-    padding: 4,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   movieMeta: {
     ...typography.tokens.meta,
@@ -1227,6 +1230,8 @@ const styles = StyleSheet.create({
   },
   seriesTabBtn: {
     flex: 1,
+    minHeight: MIN_TOUCH_SIZE,
+    justifyContent: 'center',
     paddingVertical: 7,
     borderRadius: 9,
     alignItems: 'center',
@@ -1502,7 +1507,10 @@ const styles = StyleSheet.create({
     color: colors.statusErrorText,
   },
   errorCloseBtn: {
-    padding: 2,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   errorMessage: {
     ...typography.tokens.meta,
@@ -1521,6 +1529,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   runBackgroundBtn: {
+    minHeight: MIN_TOUCH_SIZE,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

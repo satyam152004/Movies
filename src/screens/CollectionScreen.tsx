@@ -1,13 +1,11 @@
-import React, {useState, useMemo, useRef, useEffect} from 'react';
+import React, {useState, useMemo, useRef} from 'react';
 import {
   StyleSheet,
   View,
   Text,
   TouchableOpacity,
-  FlatList,
   TextInput,
   Animated,
-  SafeAreaView,
   Platform,
   StatusBar,
   ScrollView,
@@ -22,7 +20,6 @@ import {
   SkeletonProvider,
   ListFooterSkeleton,
 } from '../components/feedback/Skeletons';
-import {formatDisplayTitle} from '../utils/formatDisplayTitle';
 import {BackButton} from '../components/navigation/BackButton';
 import {colors as themeColors, spacing, radius, shadows, typography, layout} from '../theme';
 
@@ -63,15 +60,11 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
   const [filter, setFilter] = useState<FilterType>('all');
   const [sortBy, setSortBy] = useState<SortType>('popular');
   const [showSortDropdown, setShowSortDropdown] = useState(false);
+  const [headerHeight, setHeaderHeight] = useState(
+    Platform.OS === 'ios' ? 240 : 236,
+  );
 
   const scrollY = useRef(new Animated.Value(0)).current;
-
-  // Header elevation interpolation
-  const headerElevation = scrollY.interpolate({
-    inputRange: [0, 50],
-    outputRange: [0, 8],
-    extrapolate: 'clamp',
-  });
 
   const headerBorderOpacity = scrollY.interpolate({
     inputRange: [0, 50],
@@ -151,6 +144,12 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
     const safeAreaTop = layout.getTopSafeArea();
     return (
       <Animated.View
+        onLayout={e => {
+          const nextHeight = Math.ceil(e.nativeEvent.layout.height);
+          if (nextHeight > 0 && nextHeight !== headerHeight) {
+            setHeaderHeight(nextHeight);
+          }
+        }}
         style={[
           styles.stickyHeader,
           {
@@ -248,6 +247,7 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
           <TouchableOpacity
             onPress={() => setShowSortDropdown(!showSortDropdown)}
             style={styles.sortDropdownSelector}
+            hitSlop={{top: 6, bottom: 6, left: 8, right: 8}}
             activeOpacity={0.8}>
             <Text style={styles.sortDropdownLabel}>
               Sort:{' '}
@@ -357,7 +357,7 @@ export const CollectionScreen: React.FC<CollectionScreenProps> = ({
           columnWrapperStyle={styles.gridRowWrapper}
           contentContainerStyle={[
             styles.scrollContent,
-            {paddingTop: Platform.OS === 'ios' ? 240 : 236},
+            {paddingTop: headerHeight},
           ]}
           showsVerticalScrollIndicator={false}
           onScroll={Animated.event(
@@ -451,7 +451,7 @@ const styles = StyleSheet.create({
     zIndex: 998,
   },
   filtersWrapper: {
-    height: 48,
+    minHeight: 42,
     marginTop: 8,
   },
   filterScroll: {
@@ -460,13 +460,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   sortHeaderRow: {
-    height: 44,
+    minHeight: 40,
     borderTopWidth: 1,
     borderColor: colors.border,
     justifyContent: 'center',
     paddingHorizontal: 16,
   },
   sortDropdownSelector: {
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
@@ -492,6 +493,7 @@ const styles = StyleSheet.create({
     ...shadows.lg,
   },
   sortOptionItem: {
+    minHeight: 44,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',

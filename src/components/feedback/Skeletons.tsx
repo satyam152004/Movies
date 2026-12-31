@@ -221,9 +221,9 @@ export const SkeletonBone: React.FC<SkeletonBoneProps> = ({
             pointerEvents="none"
             style={[
               styles.shimmerBand,
+              isThinLine && styles.shimmerBandThin,
               {
                 width: beamWidth,
-                opacity: isThinLine ? 0.72 : 1,
                 transform: [{translateX}],
               },
             ]}>
@@ -492,6 +492,9 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     left: 0,
+  },
+  shimmerBandThin: {
+    opacity: 0.72,
   },
   pulseOverlay: {
     ...StyleSheet.absoluteFillObject,

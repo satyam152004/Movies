@@ -30,6 +30,34 @@ import {TrailerVideo} from '../../data/models';
 import {isValidYouTubeKey} from '../../services/tmdb.service';
 import {DownloadService, DownloadRecord} from '../../services/download.service';
 import {TrailerSettingsSheet, SheetHandle} from './TrailerSettingsSheet';
+import {useRetryableImage} from '../../hooks/useRetryableImage';
+
+const VideoThumbImage: React.FC<{videoKey: string; title: string}> = ({
+  videoKey,
+  title,
+}) => {
+  const thumbUri = `https://img.youtube.com/vi/${videoKey}/hqdefault.jpg`;
+  const {imageKey, hasValidImage, markFailed} = useRetryableImage(thumbUri);
+
+  return hasValidImage ? (
+    <Image
+      key={imageKey}
+      source={{uri: thumbUri}}
+      style={styles.videoThumbImage}
+      resizeMode="cover"
+      accessibilityLabel={`${title} thumbnail`}
+      onError={markFailed}
+    />
+  ) : (
+    <View style={styles.videoThumbFallback}>
+      <Icon
+        name="videocam-outline"
+        size={22}
+        color={colors.textMutedAccessible}
+      />
+    </View>
+  );
+};
 
 export type ActiveTab =
   | 'home'
@@ -1349,12 +1377,9 @@ export const TrailerPlayerModal: React.FC<TrailerPlayerModalProps> = ({
                         accessibilityRole="button"
                         accessibilityLabel={`Play ${item.name}`}>
                         <View style={styles.videoThumbImageWrap}>
-                          <Image
-                            source={{
-                              uri: `https://img.youtube.com/vi/${item.key}/hqdefault.jpg`,
-                            }}
-                            style={styles.videoThumbImage}
-                            resizeMode="cover"
+                          <VideoThumbImage
+                            videoKey={item.key}
+                            title={item.name}
                           />
                           <View style={styles.videoThumbBadge}>
                             <Text style={styles.videoThumbBadgeText}>
@@ -1703,6 +1728,12 @@ const styles = StyleSheet.create({
   videoThumbImage: {
     width: '100%',
     height: '100%',
+  },
+  videoThumbFallback: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: colors.bgSurfaceHover,
   },
   videoThumbBadge: {
     position: 'absolute',

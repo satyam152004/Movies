@@ -18,6 +18,7 @@ import {
   sanitizeStoryline,
   isValidStoryline,
 } from '../../services/detail.parser';
+import {useRetryableImage} from '../../hooks/useRetryableImage';
 
 if (
   Platform.OS === 'android' &&
@@ -38,6 +39,9 @@ export const MovieInfo: React.FC<MovieInfoProps> = ({
   actionSlot,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
+  const {imageKey, hasValidImage, markFailed} = useRetryableImage(
+    movie.imageUrl,
+  );
 
   const toggleExpand = () => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -60,11 +64,14 @@ export const MovieInfo: React.FC<MovieInfoProps> = ({
             style={styles.posterWrapper}
             onPress={onPosterPress}
             activeOpacity={0.9}>
-            {movie.imageUrl ? (
+            {hasValidImage ? (
               <Image
+                key={imageKey}
                 source={{uri: movie.imageUrl}}
                 style={styles.posterImage}
                 resizeMode="cover"
+                accessibilityLabel={`${displayTitle} poster`}
+                onError={markFailed}
               />
             ) : (
               <View style={styles.posterPlaceholder}>
@@ -98,7 +105,7 @@ export const MovieInfo: React.FC<MovieInfoProps> = ({
       <MovieMetadata movie={movie} />
 
       {/* Action Buttons (Watch Now, Quality, Watchlist, Download, Trailer, Share) */}
-      {actionSlot ? <View style={{marginHorizontal: -16}}>{actionSlot}</View> : null}
+      {actionSlot ? <View style={styles.actionSlotWrap}>{actionSlot}</View> : null}
 
       {/* Expandable Storyline */}
       {displayStory ? (
@@ -124,6 +131,9 @@ export const MovieInfo: React.FC<MovieInfoProps> = ({
 };
 
 const styles = StyleSheet.create({
+  actionSlotWrap: {
+    marginHorizontal: -16,
+  },
   container: {
     paddingHorizontal: 16,
     marginTop: -80,

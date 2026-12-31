@@ -49,20 +49,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: spacing.md,
     marginBottom: spacing.xs,
+    gap: spacing.sm,
   },
   title: {
     ...typography.tokens.pageTitle,
     color: colors.textPrimary,
+    flexShrink: 1,
   },
   labelTitle: {
     ...typography.tokens.sectionLabel,
-    color: colors.textMuted,
+    color: colors.textMutedAccessible,
+    flexShrink: 1,
   },
   seeAllBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
     minHeight: 32,
-    gap: 2,
+    gap: spacing.xxs,
   },
   seeAll: {
     ...typography.tokens.button,

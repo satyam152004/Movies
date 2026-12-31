@@ -32,5 +32,6 @@ const styles = StyleSheet.create({
   text: {
     ...typography.tokens.metaMedium,
     color: colors.textMeta,
+    textAlign: 'center',
   },
 });

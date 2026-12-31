@@ -31,7 +31,9 @@ export const MovieStickyCTA: React.FC<MovieStickyCTAProps> = ({
     }).start();
   }, [visible, slideAnim]);
 
-  if (!hasWatchLink) return null;
+  if (!hasWatchLink) {
+    return null;
+  }
 
   return (
     <Animated.View

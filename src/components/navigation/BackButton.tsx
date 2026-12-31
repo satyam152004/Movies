@@ -21,7 +21,7 @@ export const BackButton: React.FC<BackButtonProps> = ({
       style={[styles.backButton, style]}
       onPress={onPress}
       activeOpacity={0.7}
-      hitSlop={{top: 10, bottom: 10, left: 6, right: 16}}
+      hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}>
       <Icon name="chevron-back" size={22} color={color} />
@@ -31,8 +31,8 @@ export const BackButton: React.FC<BackButtonProps> = ({
 
 const styles = StyleSheet.create({
   backButton: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     borderRadius: radius.round,
     backgroundColor: colors.bgSurface,
     alignItems: 'center',

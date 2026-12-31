@@ -14,7 +14,7 @@ import {
 import Icon from 'react-native-vector-icons/Ionicons';
 import {DownloadLink, MovieDetail} from '../../data/models';
 import {getPrimaryTrailerInfo} from '../../services/tmdb.service';
-import {colors, radius, typography} from '../../theme';
+import {colors, MIN_TOUCH_SIZE, radius, typography} from '../../theme';
 import {
   getStreamQualityOptions,
   StreamQualityOption,
@@ -39,7 +39,9 @@ const ScalePressable: React.FC<{
   const scale = useRef(new Animated.Value(1)).current;
 
   const handlePressIn = () => {
-    if (disabled) return;
+    if (disabled) {
+      return;
+    }
     Animated.spring(scale, {
       toValue: 0.95,
       useNativeDriver: true,
@@ -47,7 +49,9 @@ const ScalePressable: React.FC<{
   };
 
   const handlePressOut = () => {
-    if (disabled) return;
+    if (disabled) {
+      return;
+    }
     Animated.spring(scale, {
       toValue: 1,
       friction: 4,
@@ -203,7 +207,7 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
           style={[
             styles.largeButton,
             styles.outlineButton,
-            !isTrailerLoading && !hasTrailer && {opacity: 0.4},
+            !isTrailerLoading && !hasTrailer && styles.outlineButtonDisabled,
           ]}>
           {isTrailerLoading ? (
             <ActivityIndicator
@@ -262,7 +266,9 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
                   <TouchableOpacity
                     onPress={() => setIsQualitySheetOpen(false)}
                     style={styles.sheetCloseBtn}
-                    hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}>
+                    hitSlop={{top: 7, bottom: 7, left: 7, right: 7}}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close quality selector">
                     <Icon name="close" size={20} color={colors.textSecondary} />
                   </TouchableOpacity>
                 </View>
@@ -326,6 +332,7 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
                                 onWatchNowPress(option.link);
                               }}
                               style={styles.quickPlayBtn}
+                              hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
                               accessibilityLabel={`Play ${option.resolution}`}>
                               <Icon
                                 name="play"
@@ -351,7 +358,7 @@ export const MovieActionButtons: React.FC<MovieActionButtonsProps> = ({
 const styles = StyleSheet.create({
   container: {
     paddingHorizontal: 16,
-    marginVertical: 18,
+    marginVertical: 14,
     gap: 12,
   },
   watchRow: {
@@ -361,7 +368,7 @@ const styles = StyleSheet.create({
   },
   watchNowBtn: {
     flex: 1,
-    height: 46,
+    minHeight: 44,
     borderRadius: radius.cardControl,
     backgroundColor: colors.accentPrimarySolid,
     flexDirection: 'row',
@@ -380,7 +387,7 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
   qualityPillBtn: {
-    height: 46,
+    minHeight: 44,
     minWidth: 82,
     paddingHorizontal: 12,
     borderRadius: radius.cardControl,
@@ -404,7 +411,7 @@ const styles = StyleSheet.create({
   },
   largeButton: {
     flex: 1,
-    height: 52,
+    minHeight: 52,
     borderRadius: radius.cardControl,
     flexDirection: 'column',
     alignItems: 'center',
@@ -432,7 +439,7 @@ const styles = StyleSheet.create({
   },
   auxButton: {
     flex: 1,
-    height: 44,
+    minHeight: 42,
     borderRadius: radius.compactControl,
     flexDirection: 'row',
     alignItems: 'center',
@@ -446,6 +453,9 @@ const styles = StyleSheet.create({
   outlineButton: {
     backgroundColor: 'transparent',
     borderWidth: 0,
+  },
+  outlineButtonDisabled: {
+    opacity: 0.4,
   },
   buttonText: {
     ...typography.tokens.microBadge,
@@ -504,6 +514,7 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   qualityRow: {
+    minHeight: MIN_TOUCH_SIZE,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

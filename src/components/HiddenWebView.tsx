@@ -22,6 +22,8 @@ export const HiddenWebView: React.FC = () => {
     ((result: ScraperSessionResult | null, error?: string) => void) | null
   >(null);
   const scraperEngineRef = useRef<ScraperEngine | null>(null);
+  const activeUrlRef = useRef<string | null>(null);
+  activeUrlRef.current = activeUrl;
 
   useEffect(() => {
     // Register trigger callback with the service
@@ -59,7 +61,7 @@ export const HiddenWebView: React.FC = () => {
         (script, cmdId) => {
           console.log(
             `[HiddenWebView] injectJS commandId=${cmdId || 'n/a'} activeUrl="${
-              activeUrl || ''
+              activeUrlRef.current || ''
             }" loading=${Boolean(
               scraperEngineRef.current &&
                 (scraperEngineRef.current as any).webViewLoading,

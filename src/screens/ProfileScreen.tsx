@@ -5,19 +5,18 @@ import {
   ScrollView,
   Text,
   TouchableOpacity,
-  Switch,
   Alert,
   Modal,
   TextInput,
   Platform,
   StatusBar,
-  Share,
+  KeyboardAvoidingView,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import {useProfile} from '../hooks/useProfile';
 import {useLibrary} from '../hooks/useLibrary';
 import {usePreferences} from '../hooks/usePreferences';
-import {colors, radius, spacing, typography, layout} from '../theme';
+import {colors, MIN_TOUCH_SIZE, radius, spacing, typography, layout} from '../theme';
 import {AppButton} from '../components/buttons/AppButton';
 import {CacheStorage} from '../services/storage/cache.storage';
 import {BackupService} from '../services/backup.service';
@@ -38,7 +37,9 @@ interface ProfileScreenProps {
   ) => void;
 }
 
-export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
+export const ProfileScreen: React.FC<ProfileScreenProps> = ({
+  onSwitchTab: _onSwitchTab,
+}) => {
   const {
     profile,
     updateProfileName,
@@ -55,13 +56,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
   const [selectedAvatarId, setSelectedAvatarId] = useState<string | undefined>(
     undefined,
   );
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isDataActionPending, setIsDataActionPending] = useState(false);
   const [lastBackupStr, setLastBackupStr] = useState<string>('Never');
 
   // Load last backup timestamp on mount
   useEffect(() => {
     const loadBackupTime = async () => {
-      const stored = await CacheStorage.getDiscoveredUrl(); // simple storage utility
-      // Let's read from general AsyncStorage key
       try {
         const time = await CacheStorage.getTmdbCache('last_backup_time');
         if (time) {
@@ -88,6 +89,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
   };
 
   const handleSaveProfile = async () => {
+    if (isSavingProfile) {
+      return;
+    }
     const trimmed = editName.trim();
     if (!trimmed) {
       Alert.alert('Error', 'Name cannot be blank.');
@@ -97,17 +101,29 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
       Alert.alert('Error', 'Name is too long.');
       return;
     }
-    await updateProfileName(trimmed);
-    await updateAvatarId(selectedAvatarId);
-    setIsEditModalVisible(false);
+    setIsSavingProfile(true);
+    try {
+      await updateProfileName(trimmed);
+      await updateAvatarId(selectedAvatarId);
+      setIsEditModalVisible(false);
+    } catch {
+      Alert.alert('Error', 'Failed to save profile.');
+    } finally {
+      setIsSavingProfile(false);
+    }
   };
 
-
   const handleBackup = async () => {
+    if (isDataActionPending) {
+      return;
+    }
+    setIsDataActionPending(true);
     try {
       // Orchestrated Native File Export
       const success = await BackupService.runExport();
-      if (!success) return;
+      if (!success) {
+        return;
+      }
 
       const now = Date.now();
       await CacheStorage.saveTmdbCache(
@@ -125,20 +141,30 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
       );
       Alert.alert('Success', 'Backup file saved successfully!');
     } catch (e: any) {
-      if (e.message && e.message.includes('cancelled')) return;
+      if (e.message && e.message.includes('cancelled')) {
+        return;
+      }
       Alert.alert('Backup Error', 'Failed to generate and save backup file.');
+    } finally {
+      setIsDataActionPending(false);
     }
   };
 
   const handleRestore = async () => {
+    if (isDataActionPending) {
+      return;
+    }
+    setIsDataActionPending(true);
     try {
       // Orchestrated Native File Import
       const importResult = await BackupService.runImport();
-      if (!importResult) return;
+      if (!importResult) {
+        return;
+      }
 
       const {backupStr, timestamp} = importResult;
-      const backupDate = timestamp 
-        ? new Date(timestamp).toLocaleDateString() 
+      const backupDate = timestamp
+        ? new Date(timestamp).toLocaleDateString()
         : 'Unknown Date';
 
       Alert.alert(
@@ -149,29 +175,39 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
           {
             text: 'Restore',
             onPress: async () => {
+              setIsDataActionPending(true);
               try {
                 await BackupService.applyImport(backupStr);
-                
+
                 // Refresh all hooks reactively
                 await refreshProfile();
                 await refreshLibrary();
                 await refreshPreferences();
-                
+
                 Alert.alert('Success', 'Library backup restored successfully!');
-              } catch (err) {
+              } catch {
                 Alert.alert('Error', 'Failed to apply restore.');
+              } finally {
+                setIsDataActionPending(false);
               }
             },
           },
         ],
       );
     } catch (e: any) {
-      if (e.message && e.message.includes('cancelled')) return;
+      if (e.message && e.message.includes('cancelled')) {
+        return;
+      }
       Alert.alert('Restore Error', 'Failed to read or parse backup file.');
+    } finally {
+      setIsDataActionPending(false);
     }
   };
 
   const handleClearCache = () => {
+    if (isDataActionPending) {
+      return;
+    }
     Alert.alert(
       'Clear Cache',
       'This will free up storage by clearing catalog cache and images. Your watchlist and history will NOT be deleted.',
@@ -181,9 +217,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
           text: 'Clear',
           style: 'destructive',
           onPress: async () => {
-            await CacheStorage.clearCatalogCache();
-            ScraperService.getInstance().clearResolutionCache();
-            Alert.alert('Success', 'Cache cleared successfully.');
+            setIsDataActionPending(true);
+            try {
+              await CacheStorage.clearCatalogCache();
+              ScraperService.getInstance().clearResolutionCache();
+              Alert.alert('Success', 'Cache cleared successfully.');
+            } catch {
+              Alert.alert('Error', 'Failed to clear cache.');
+            } finally {
+              setIsDataActionPending(false);
+            }
           },
         },
       ],
@@ -228,11 +271,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
             </View>
             <TouchableOpacity
               style={styles.avatarEditBadge}
-              hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
               onPress={openEditModal}
               accessibilityRole="button"
               accessibilityLabel="Edit profile">
-              <Icon name="pencil" size={10} color={colors.white} />
+              <View style={styles.avatarEditBadgeVisual}>
+                <Icon name="pencil" size={10} color={colors.white} />
+              </View>
             </TouchableOpacity>
           </View>
           <Text style={styles.profileName}>{profile?.name || 'Satyam Patel'}</Text>
@@ -266,9 +310,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
           <TouchableOpacity
             style={styles.menuItem}
             activeOpacity={0.8}
-            onPress={openEditModal}>
+            onPress={openEditModal}
+            accessibilityRole="button"
+            accessibilityLabel="Open settings">
             <View style={styles.menuItemLeft}>
-              <View style={[styles.menuIconWrapper, {backgroundColor: colors.primary}]}>
+              <View style={[styles.menuIconWrapper, styles.settingsIconWrapper]}>
                 <Icon name="settings" size={18} color={colors.white} />
               </View>
               <Text style={styles.menuLabel}>Settings</Text>
@@ -279,14 +325,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
           <TouchableOpacity
             style={styles.menuItem}
             activeOpacity={0.8}
-            onPress={() => Alert.alert('Theme', 'App theme is locked to Cinematic Dark.')}>
+            onPress={() => Alert.alert('Theme', 'App theme is locked to Cinematic Dark.')}
+            accessibilityRole="button"
+            accessibilityLabel="Theme: Dark">
             <View style={styles.menuItemLeft}>
               <View style={[styles.menuIconWrapper, styles.themeIconWrapper]}>
                 <Icon name="moon-outline" size={18} color={colors.accentPrimary} />
               </View>
               <Text style={styles.menuLabel}>Theme</Text>
             </View>
-            <View style={{flexDirection: 'row', alignItems: 'center', gap: 6}}>
+            <View style={styles.menuRightRow}>
               <Text style={styles.menuValue}>Dark</Text>
               <Icon name="chevron-forward" size={16} color={colors.textSecondary} />
             </View>
@@ -299,98 +347,113 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({onSwitchTab}) => {
       {/* Settings Modal */}
       <Modal visible={isEditModalVisible} transparent animationType="slide" onRequestClose={() => setIsEditModalVisible(false)}>
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContentCard}>
-            <Text style={styles.modalTitle}>Profile Settings</Text>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.modalKeyboardAvoid}>
+            <View style={styles.modalContentCard}>
+              <Text style={styles.modalTitle}>Profile Settings</Text>
 
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              style={styles.modalScroll}
-              contentContainerStyle={styles.modalScrollContent}>
-              <Text style={styles.modalSubTitle}>Profile Name</Text>
-              <TextInput
-                style={styles.nameInput}
-                value={editName}
-                onChangeText={setEditName}
-                placeholder="Enter name"
-                placeholderTextColor={colors.textMutedAccessible}
-                selectionColor={colors.accentPrimary}
-                maxLength={25}
-              />
-
-              <Text style={styles.modalSubTitle}>Choose Avatar</Text>
               <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.avatarRow}>
-                {BUILTIN_AVATARS.map(avatar => {
-                  const isSelected = selectedAvatarId === avatar.id;
-                  return (
-                    <TouchableOpacity
-                      key={avatar.id}
-                      style={[
-                        styles.avatarPickCircle,
-                        isSelected && styles.avatarPickCircleActive,
-                      ]}
-                      onPress={() => setSelectedAvatarId(avatar.id)}
-                      accessibilityRole="button"
-                      accessibilityState={{selected: isSelected}}>
-                      <Text style={styles.avatarPickEmoji}>{avatar.emoji}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-                <TouchableOpacity
-                  style={[
-                    styles.avatarPickCircle,
-                    !selectedAvatarId && styles.avatarPickCircleActive,
-                  ]}
-                  onPress={() => setSelectedAvatarId(undefined)}
-                  accessibilityRole="button"
-                  accessibilityState={{selected: !selectedAvatarId}}>
-                  <Text style={styles.avatarPickInitialsText}>Abc</Text>
-                </TouchableOpacity>
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                style={styles.modalScroll}
+                contentContainerStyle={styles.modalScrollContent}>
+                <Text style={styles.modalSubTitle}>Profile Name</Text>
+                <TextInput
+                  style={styles.nameInput}
+                  value={editName}
+                  onChangeText={setEditName}
+                  placeholder="Enter name"
+                  placeholderTextColor={colors.textMutedAccessible}
+                  selectionColor={colors.accentPrimary}
+                  returnKeyType="done"
+                  accessibilityLabel="Profile name"
+                  maxLength={25}
+                />
+
+                <Text style={styles.modalSubTitle}>Choose Avatar</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.avatarRow}>
+                  {BUILTIN_AVATARS.map(avatar => {
+                    const isSelected = selectedAvatarId === avatar.id;
+                    return (
+                      <TouchableOpacity
+                        key={avatar.id}
+                        style={[
+                          styles.avatarPickCircle,
+                          isSelected && styles.avatarPickCircleActive,
+                        ]}
+                        onPress={() => setSelectedAvatarId(avatar.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Select avatar ${avatar.emoji}`}
+                        accessibilityState={{selected: isSelected}}>
+                        <Text style={styles.avatarPickEmoji}>{avatar.emoji}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  <TouchableOpacity
+                    style={[
+                      styles.avatarPickCircle,
+                      !selectedAvatarId && styles.avatarPickCircleActive,
+                    ]}
+                    onPress={() => setSelectedAvatarId(undefined)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Use initials avatar"
+                    accessibilityState={{selected: !selectedAvatarId}}>
+                    <Text style={styles.avatarPickInitialsText}>Abc</Text>
+                  </TouchableOpacity>
+                </ScrollView>
+
+                <Text style={styles.modalSubTitle}>Data & Backup</Text>
+
+                <AppButton
+                  title="Backup library"
+                  onPress={handleBackup}
+                  variant="secondary"
+                  disabled={isDataActionPending || isSavingProfile}
+                  style={styles.modalAppBtn}
+                />
+
+                <AppButton
+                  title="Restore backup"
+                  onPress={handleRestore}
+                  variant="secondary"
+                  disabled={isDataActionPending || isSavingProfile}
+                  style={styles.modalAppBtn}
+                />
+
+                <AppButton
+                  title="Clear scraper cache"
+                  onPress={handleClearCache}
+                  variant="danger"
+                  disabled={isDataActionPending || isSavingProfile}
+                  style={styles.modalAppBtn}
+                />
+
+                <Text style={styles.modalBackupDesc}>Last backup: {lastBackupStr}</Text>
               </ScrollView>
 
-              <Text style={styles.modalSubTitle}>Data & Backup</Text>
-
-              <AppButton
-                title="Backup library"
-                onPress={handleBackup}
-                variant="secondary"
-                style={styles.modalAppBtn}
-              />
-
-              <AppButton
-                title="Restore backup"
-                onPress={handleRestore}
-                variant="secondary"
-                style={styles.modalAppBtn}
-              />
-
-              <AppButton
-                title="Clear scraper cache"
-                onPress={handleClearCache}
-                variant="danger"
-                style={styles.modalAppBtn}
-              />
-              
-              <Text style={styles.modalBackupDesc}>Last backup: {lastBackupStr}</Text>
-            </ScrollView>
-
-            <View style={styles.modalBtnRow}>
-              <AppButton
-                title="Cancel"
-                onPress={() => setIsEditModalVisible(false)}
-                variant="secondary"
-                style={styles.modalFooterBtn}
-              />
-              <AppButton
-                title="Save"
-                onPress={handleSaveProfile}
-                variant="primary"
-                style={styles.modalFooterBtn}
-              />
+              <View style={styles.modalBtnRow}>
+                <AppButton
+                  title="Cancel"
+                  onPress={() => setIsEditModalVisible(false)}
+                  variant="secondary"
+                  disabled={isSavingProfile}
+                  style={styles.modalFooterBtn}
+                />
+                <AppButton
+                  title="Save"
+                  onPress={handleSaveProfile}
+                  variant="primary"
+                  loading={isSavingProfile}
+                  disabled={isSavingProfile}
+                  style={styles.modalFooterBtn}
+                />
+              </View>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </View>
       </Modal>
     </View>
@@ -454,8 +517,14 @@ const styles = StyleSheet.create({
   },
   avatarEditBadge: {
     position: 'absolute',
-    bottom: 2,
-    right: 2,
+    bottom: -8,
+    right: -8,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  avatarEditBadgeVisual: {
     width: 24,
     height: 24,
     borderRadius: 12,
@@ -468,11 +537,13 @@ const styles = StyleSheet.create({
   profileName: {
     ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    marginTop: 4,
+    marginTop: spacing.xs,
+    textAlign: 'center',
   },
   profileEmail: {
     ...typography.tokens.metaMedium,
     color: colors.textMeta,
+    textAlign: 'center',
   },
   statsCard: {
     flexDirection: 'row',
@@ -504,24 +575,28 @@ const styles = StyleSheet.create({
     height: '60%',
   },
   menuContainer: {
-    gap: 12,
+    gap: spacing.compact,
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: MIN_TOUCH_SIZE,
     backgroundColor: colors.surface,
     borderRadius: 16,
     paddingVertical: 14,
-    paddingHorizontal: 16,
+    paddingHorizontal: spacing.md,
     marginHorizontal: 20,
     borderWidth: 1,
     borderColor: colors.border,
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   menuItemLeft: {
+    flex: 1,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: spacing.compact,
   },
   menuIconWrapper: {
     width: 32,
@@ -529,6 +604,9 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  settingsIconWrapper: {
+    backgroundColor: colors.primary,
   },
   themeIconWrapper: {
     backgroundColor: colors.bgSurfaceHover,
@@ -538,6 +616,12 @@ const styles = StyleSheet.create({
   menuLabel: {
     ...typography.tokens.cardTitle,
     color: colors.textPrimary,
+    flexShrink: 1,
+  },
+  menuRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   menuValue: {
     ...typography.tokens.metaMedium,
@@ -566,6 +650,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: spacing.lg,
+  },
+  modalKeyboardAvoid: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalContentCard: {
     width: '100%',
@@ -597,25 +686,25 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     backgroundColor: colors.bgSurfaceHover,
     fontSize: typography.sizes.sm,
-    minHeight: 44,
+    minHeight: MIN_TOUCH_SIZE,
   },
   modalSubTitle: {
     ...typography.tokens.sectionLabel,
     color: colors.textMutedAccessible,
-    marginTop: 12,
+    marginTop: spacing.compact,
     marginBottom: 6,
   },
   avatarRow: {
     flexDirection: 'row',
     gap: 10,
     alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 2,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.xxs,
   },
   avatarPickCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
+    borderRadius: MIN_TOUCH_SIZE / 2,
     backgroundColor: colors.bgSurfaceHover,
     justifyContent: 'center',
     alignItems: 'center',

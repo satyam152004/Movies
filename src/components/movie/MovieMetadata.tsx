@@ -1,6 +1,5 @@
 import React from 'react';
 import {View, Text, StyleSheet} from 'react-native';
-import Icon from 'react-native-vector-icons/Ionicons';
 import {MovieDetail} from '../../data/models';
 import {colors, typography} from '../../theme';
 import {formatDisplayDate} from '../../utils/formatDisplayTitle';

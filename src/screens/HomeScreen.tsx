@@ -44,6 +44,7 @@ import {MovieGroup, MovieSection, SectionConfig, WatchProgress} from '../models/
 import {groupCatalogItems} from '../utils/movieGrouping';
 import {TmdbService, getPrimaryTrailerInfo} from '../services/tmdb.service';
 import {MovieMetadataResolver} from '../services/movieMetadataResolver';
+import {useRetryableImage} from '../hooks/useRetryableImage';
 
 const BUILTIN_AVATARS = [
   {id: 'avatar_popcorn', emoji: '🍿'},
@@ -87,6 +88,59 @@ const HOME_SECTION_CONFIG: SectionConfig[] = [
   { id: 'collections', title: 'Movie Collections', layout: 'featured' },
 ];
 
+interface ContinueWatchingCardProps {
+  movie: MovieGroup;
+  percent: number;
+  imageRetryNonce: number;
+  onPress: () => void;
+}
+
+const ContinueWatchingCard: React.FC<ContinueWatchingCardProps> = ({
+  movie,
+  percent,
+  imageRetryNonce,
+  onPress,
+}) => {
+  const {imageKey, hasValidImage, markFailed} = useRetryableImage(
+    movie.imageUrl,
+    imageRetryNonce,
+  );
+  return (
+    <TouchableOpacity
+      style={styles.landscapeCard}
+      onPress={onPress}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+      accessibilityLabel={movie.title}>
+      {hasValidImage ? (
+        <Image
+          key={imageKey}
+          source={{uri: movie.imageUrl}}
+          style={styles.landscapeImage}
+          onError={markFailed}
+        />
+      ) : (
+        <View style={[styles.landscapeImage, styles.landscapeFallback]}>
+          <Icon
+            name="film-outline"
+            size={24}
+            color={colors.textMutedAccessible}
+          />
+        </View>
+      )}
+      <View style={styles.landscapeTitleContainer}>
+        <Text numberOfLines={2} style={styles.landscapeTitle}>
+          {movie.title}
+        </Text>
+        {movie.year && <Text style={styles.landscapeYear}>{movie.year}</Text>}
+      </View>
+      <View style={styles.progressContainer}>
+        <View style={[styles.progressBar, {width: `${percent}%`}]} />
+      </View>
+    </TouchableOpacity>
+  );
+};
+
 interface HomeScreenProps {
   items: CatalogItem[];
   onSelectItem: (item: CatalogItem) => void;
@@ -114,7 +168,7 @@ interface HomeScreenProps {
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   items,
   onSelectItem,
-  onWatchNowItem,
+  onWatchNowItem: _onWatchNowItem,
   onExplorePress,
   onLoadMore,
   isLoadingMore = false,
@@ -128,7 +182,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onViewAllPress,
   isRefreshing = false,
   onRefresh,
-  lastUpdatedMessage = '',
+  lastUpdatedMessage: _lastUpdatedMessage = '',
   isOffline = false,
   error = null,
   scrollToTopRef,
@@ -136,6 +190,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const {profile, getInitials} = useProfile();
   const scrollY = useRef(new Animated.Value(0)).current;
   const flatListRef = useRef<any>(null);
+  const [imageRetryNonce, setImageRetryNonce] = useState(0);
+
+  const handleRefresh = useCallback(() => {
+    setImageRetryNonce(n => n + 1);
+    onRefresh?.();
+  }, [onRefresh]);
 
   React.useEffect(() => {
     if (!scrollToTopRef) {
@@ -333,7 +393,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   }, [featuredMovie, featuredGroup, startHomeStreamLink]);
 
   const handleHeroTrailerPress = async () => {
-    if (!featuredMovie) return;
+    if (!featuredMovie) {
+      return;
+    }
     const reqId = ++heroTrailerReqRef.current;
 
     const initialInfo = getPrimaryTrailerInfo(
@@ -413,7 +475,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           tmdb.getDiscoverMovies({ sortBy: 'revenue.desc' }),
         ]);
 
-        if (!active) return;
+        if (!active) {
+          return;
+        }
 
         // 2. Resolve candidates against targeted catalog searches
         const [trending, top10, action, comedy, collections] = await Promise.all([
@@ -424,7 +488,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           MovieMetadataResolver.resolveDiscoverySection(collectionsList, 5),
         ]);
 
-        if (!active) return;
+        if (!active) {
+          return;
+        }
 
         setTrendingSectionMovies(trending);
         setTop10SectionMovies(top10);
@@ -481,10 +547,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const continueWatchingProgress = watchProgress
       .filter(p => p.position > 0 && p.duration > 0 && p.position < p.duration * 0.90)
       .sort((a, b) => b.updatedAt - a.updatedAt);
-    
+
     const catalogGroups = groupCatalogItems(items);
     const resolved = continueWatchingProgress
-      .map(p => catalogGroups.find(m => m.movieId === p.movieId) || 
+      .map(p => catalogGroups.find(m => m.movieId === p.movieId) ||
                 trendingSectionMovies.find(m => m.movieId === p.movieId) ||
                 top10SectionMovies.find(m => m.movieId === p.movieId))
       .filter((m): m is MovieGroup => !!m);
@@ -510,7 +576,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         ...top10SectionMovies,
         ...actionSectionMovies,
         ...comedySectionMovies,
-        ...collectionsSectionMovies
+        ...collectionsSectionMovies,
       ];
       const uniqueGroupsMap = new Map<string, MovieGroup>();
       allScraperGroups.forEach(g => uniqueGroupsMap.set(g.movieId, g));
@@ -699,7 +765,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               ? 'Check your connection and try again'
               : error || 'An error occurred while loading catalog.'
           }
-          onAction={onRefresh}
+          onAction={handleRefresh}
           actionTitle="Retry"
         />
       );
@@ -744,6 +810,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             rating={featuredGroup?.rating || featuredMovie?.rating}
             resolution={featuredMovie?.resolution}
             isDualAudio={featuredMovie?.isDualAudio}
+            imageRetryNonce={imageRetryNonce}
             onWatchNowPress={handleHeroWatchNowPress}
             onPlayPress={handleHeroTrailerPress}
             onTrailerPress={handleHeroTrailerPress}
@@ -784,53 +851,37 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 {section.movies.map((movie, index) => {
                   if (section.layout === 'numbered') {
   return (
-    <View key={movie.movieId} style={styles.numberedCardContainer}>
-      <MovieCard
-        item={movie.representativeItem}
-        rating={movie.rating}
-        onPress={() => onSelectItem(movie.representativeItem)}
-        width={130}
-        isWatchlisted={watchlist.some(
-          w => w.url === movie.representativeItem.url,
-        )}
-        onWatchlistPress={
-          onToggleWatchlist
-            ? () => onToggleWatchlist(movie.representativeItem)
-            : undefined
-        }
-      />
-
-      <View style={styles.numberBadge}>
-        <Text style={styles.numberBadgeText}>
-          {index + 1}
-        </Text>
-      </View>
-    </View>
+    <MovieCard
+      key={movie.movieId}
+      item={movie.representativeItem}
+      rating={movie.rating}
+      rank={index + 1}
+      onPress={() => onSelectItem(movie.representativeItem)}
+      width={130}
+      imageRetryNonce={imageRetryNonce}
+      isWatchlisted={watchlist.some(
+        w => w.url === movie.representativeItem.url,
+      )}
+      onWatchlistPress={
+        onToggleWatchlist
+          ? () => onToggleWatchlist(movie.representativeItem)
+          : undefined
+      }
+    />
   );
 }
 
                   if (section.layout === 'landscape') {
-                    // Render Continue Watching Landscape Layout
                     const progress = watchProgress.find(p => p.movieId === movie.movieId);
                     const percent = progress ? (progress.position / progress.duration) * 100 : 0;
                     return (
-                      <TouchableOpacity
+                      <ContinueWatchingCard
                         key={movie.movieId}
-                        style={styles.landscapeCard}
+                        movie={movie}
+                        percent={percent}
+                        imageRetryNonce={imageRetryNonce}
                         onPress={() => onSelectItem(movie.representativeItem)}
-                        activeOpacity={0.8}>
-                        <Image source={{ uri: movie.imageUrl }} style={styles.landscapeImage} />
-                        <View style={styles.landscapeTitleContainer}>
-                          <Text numberOfLines={1} style={styles.landscapeTitle}>
-                            {movie.title}
-                          </Text>
-                          {movie.year && <Text style={styles.landscapeYear}>{movie.year}</Text>}
-                        </View>
-                        {/* Progress Bar */}
-                        <View style={styles.progressContainer}>
-                          <View style={[styles.progressBar, { width: `${percent}%` }]} />
-                        </View>
-                      </TouchableOpacity>
+                      />
                     );
                   }
 
@@ -843,6 +894,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         rating={movie.rating}
                         onPress={() => onSelectItem(movie.representativeItem)}
                         width={130}
+                        imageRetryNonce={imageRetryNonce}
                         isWatchlisted={watchlist.some(w => w.url === movie.representativeItem.url)}
                         onWatchlistPress={onToggleWatchlist ? () => onToggleWatchlist(movie.representativeItem) : undefined}
                       />
@@ -857,6 +909,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       rating={movie.rating}
                       onPress={() => onSelectItem(movie.representativeItem)}
                       width={130}
+                      imageRetryNonce={imageRetryNonce}
                       isWatchlisted={watchlist.some(w => w.url === movie.representativeItem.url)}
                       onWatchlistPress={onToggleWatchlist ? () => onToggleWatchlist(movie.representativeItem) : undefined}
                     />
@@ -930,6 +983,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               item={item}
               rating={item.rating}
               onPress={() => onSelectItem(item)}
+              imageRetryNonce={imageRetryNonce}
               isWatchlisted={watchlist.some(w => w.url === item.url)}
               onWatchlistPress={onToggleWatchlist ? () => onToggleWatchlist(item) : undefined}
             />
@@ -971,7 +1025,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               actionTitle={isOffline || error ? 'Retry' : 'Show all movies'}
               onAction={
                 isOffline || error
-                  ? onRefresh
+                  ? handleRefresh
                   : () => handleSelectCategory(null)
               }
             />
@@ -991,7 +1045,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onRefresh ? (
             <RefreshControl
               refreshing={isRefreshing}
-              onRefresh={onRefresh}
+              onRefresh={handleRefresh}
               tintColor={colors.primary}
               colors={[colors.primary]}
             />
@@ -1221,7 +1275,7 @@ const styles = StyleSheet.create({
   floatingHeaderRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: spacing.sm,
   },
   iconButton: {
     width: 40,
@@ -1250,10 +1304,10 @@ const styles = StyleSheet.create({
   },
   content: {
     backgroundColor: colors.background,
-    gap: 20,
+    gap: 16,
   },
   contentUnfiltered: {
-    paddingTop: 60,
+    paddingTop: 52,
     paddingBottom: 8,
   },
   contentFiltered: {
@@ -1269,7 +1323,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     top: Platform.OS === 'ios' ? 104 : (StatusBar.currentHeight || 24) + 62,
-    height: 60,
+    height: 52,
     backgroundColor: colors.bgApp,
     zIndex: 9,
     elevation: 9,
@@ -1302,7 +1356,7 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
   section: {
-    gap: 12,
+    gap: 8,
   },
   horizontalScroll: {
     paddingHorizontal: spacing.md,
@@ -1389,31 +1443,6 @@ const styles = StyleSheet.create({
     ...typography.tokens.metaMedium,
     color: colors.textMeta,
   },
-  numberedCardContainer: {
-    position: 'relative',
-    width: 130,
-    marginRight: spacing.sm,
-  },
-  numberBadge: {
-    position: 'absolute',
-    top: 7,
-    left: 7,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(9, 9, 11, 0.85)',
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 10,
-  },
-  numberBadgeText: {
-    ...typography.getInterFontStyle('700', {tabularNums: true}),
-    color: colors.textPrimary,
-    fontSize: 12,
-    lineHeight: 14,
-  },
   landscapeCard: {
     width: 180,
     backgroundColor: colors.bgSurface,
@@ -1426,6 +1455,11 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 100,
     resizeMode: 'cover',
+  },
+  landscapeFallback: {
+    backgroundColor: colors.bgSurfaceHover,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   landscapeTitleContainer: {
     padding: spacing.xs,

@@ -7,7 +7,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {colors, radius, typography} from '../../theme';
+import {colors, MIN_TOUCH_SIZE, radius, typography} from '../../theme';
 
 interface SearchInputProps {
   value: string;
@@ -71,7 +71,6 @@ export const SearchInput: React.FC<SearchInputProps> = ({
           onPress={onClear || (() => onChangeText(''))}
           activeOpacity={0.7}
           style={styles.clearBtn}
-          hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
           accessibilityRole="button"
           accessibilityLabel="Clear search text">
           <Icon name="close-circle" size={18} color={colors.textMeta} />
@@ -87,7 +86,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: colors.bgSurface,
     borderRadius: radius.search,
-    height: 48,
+    minHeight: MIN_TOUCH_SIZE,
     paddingHorizontal: 14,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
@@ -107,10 +106,10 @@ const styles = StyleSheet.create({
     padding: 0,
   },
   clearBtn: {
-    width: 32,
-    height: 32,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: -4,
+    marginRight: -10,
   },
 });

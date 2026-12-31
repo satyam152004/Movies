@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React from 'react';
 import {
   View,
   Text,
@@ -6,12 +6,12 @@ import {
   TouchableOpacity,
   Image,
   ScrollView,
-  ActivityIndicator,
 } from 'react-native';
 import {DownloadStatus} from '../../data/models';
-import {colors, radius, typography} from '../../theme';
+import {colors, radius, spacing, typography} from '../../theme';
 import Icon from 'react-native-vector-icons/Ionicons';
 import {formatDisplaySize} from '../../utils/formatDisplayTitle';
+import {useRetryableImage} from '../../hooks/useRetryableImage';
 
 interface DownloadTaskWithDetails {
   id: string;
@@ -48,12 +48,17 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
   onResume,
   onCancel,
   onRemove,
-  onToggleLogs,
+  onToggleLogs: _onToggleLogs,
   isLogsExpanded,
   onPlay,
   onOpenExternal,
   onPressMovie,
 }) => {
+  const {
+    imageKey,
+    hasValidImage: hasValidPoster,
+    markFailed,
+  } = useRetryableImage(task.imageUrl);
   const getStatusLabel = () => {
     switch (task.status) {
       case 'completed':
@@ -104,15 +109,22 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
           activeOpacity={0.8}
           accessibilityRole={onPressMovie ? 'button' : undefined}
           accessibilityLabel={`Open ${task.movieTitle} details`}>
-          {task.imageUrl ? (
+          {hasValidPoster ? (
             <Image
+              key={imageKey}
               source={{uri: task.imageUrl}}
               style={styles.poster}
               resizeMode="cover"
+              accessibilityLabel={`${task.movieTitle} poster`}
+              onError={markFailed}
             />
           ) : (
             <View style={styles.posterPlaceholder}>
-              <Icon name="film-outline" size={24} color={colors.textMuted} />
+              <Icon
+                name="film-outline"
+                size={24}
+                color={colors.textMutedAccessible}
+              />
             </View>
           )}
         </TouchableOpacity>
@@ -129,7 +141,7 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
               accessibilityLabel={`Open ${task.movieTitle} details`}>
               <Text
                 style={styles.movieTitle}
-                numberOfLines={1}
+                numberOfLines={2}
                 ellipsizeMode="tail">
                 {task.movieTitle}
               </Text>
@@ -175,7 +187,7 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                       ]}
                     />
                   </View>
-                  <Text style={styles.progressText} numberOfLines={1}>
+                  <Text style={styles.progressText}>
                     {task.downloadedSize} / {task.fileSize} ·{' '}
                     {task.eta && task.eta !== '--:--'
                       ? `${task.eta} left`
@@ -219,10 +231,7 @@ export const DownloadCard: React.FC<DownloadCardProps> = ({
                     <View
                       style={[
                         styles.progressBarFill,
-                        {
-                          width: '0%',
-                          backgroundColor: colors.textMutedAccessible,
-                        },
+                        styles.progressBarZero,
                       ]}
                     />
                   </View>
@@ -462,7 +471,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
-    padding: 12,
+    padding: spacing.compact,
     position: 'relative',
   },
   cardFailed: {
@@ -471,7 +480,7 @@ const styles = StyleSheet.create({
   },
   cardMain: {
     flexDirection: 'row',
-    gap: 12,
+    gap: spacing.compact,
     minHeight: 114,
   },
   posterWrapper: {
@@ -500,11 +509,13 @@ const styles = StyleSheet.create({
   titleRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
   },
   titleTouch: {
     flex: 1,
-    marginRight: 8,
+    minHeight: 36,
+    justifyContent: 'center',
   },
   movieTitle: {
     ...typography.tokens.cardTitle,
@@ -534,13 +545,15 @@ const styles = StyleSheet.create({
   },
   progressAndButtonsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 48,
+    gap: spacing.sm,
+    minHeight: 40,
   },
   progressColumn: {
     flex: 1,
-    marginRight: 12,
+    minWidth: 120,
   },
   percentText: {
     ...typography.tokens.metaMedium,
@@ -558,6 +571,10 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 2.5,
   },
+  progressBarZero: {
+    width: '0%',
+    backgroundColor: colors.textMutedAccessible,
+  },
   progressText: {
     ...typography.tokens.storageStrip,
     color: colors.textMutedAccessible,
@@ -571,16 +588,17 @@ const styles = StyleSheet.create({
   completedStatusText: {
     ...typography.tokens.metaMedium,
     color: colors.statusSuccess,
+    flexShrink: 1,
   },
   actionButtons: {
     flexDirection: 'row',
-    gap: 8,
+    gap: spacing.sm,
     alignItems: 'center',
   },
   circleButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

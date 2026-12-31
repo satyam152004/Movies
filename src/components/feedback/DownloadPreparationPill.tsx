@@ -10,7 +10,7 @@ import {
 import Icon from 'react-native-vector-icons/Ionicons';
 import {DownloadPrepState} from '../../services/downloadPreparation.service';
 import {formatDisplayTitle} from '../../utils/formatDisplayTitle';
-import {colors, radius, shadows, typography} from '../../theme';
+import {colors, MIN_TOUCH_SIZE, radius, shadows, typography} from '../../theme';
 
 interface DownloadPreparationPillProps {
   prepState: DownloadPrepState;
@@ -87,7 +87,7 @@ export const DownloadPreparationPill: React.FC<
           </View>
           <Text
             style={[styles.subText, isError && styles.subTextError]}
-            numberOfLines={1}>
+            numberOfLines={2}>
             {subText}
           </Text>
         </View>
@@ -96,7 +96,6 @@ export const DownloadPreparationPill: React.FC<
           style={styles.closeBtn}
           onPress={onCancel}
           activeOpacity={0.75}
-          hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
           accessibilityRole="button"
           accessibilityLabel="Cancel background link generation">
           <Icon name="close" size={16} color={colors.textPrimary} />
@@ -185,9 +184,9 @@ const styles = StyleSheet.create({
     color: colors.statusErrorText,
   },
   closeBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
+    borderRadius: MIN_TOUCH_SIZE / 2,
     backgroundColor: colors.bgSurfaceHover,
     borderWidth: 1,
     borderColor: colors.borderSubtle,

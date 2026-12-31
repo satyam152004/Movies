@@ -25,7 +25,7 @@ const DEFAULT_COLORS: Record<AppTextVariant, string> = {
   button: colors.textPrimary,
   meta: colors.textMeta,
   metaMedium: colors.textMeta,
-  sectionLabel: colors.textMuted,
+  sectionLabel: colors.textMutedAccessible,
   storageStrip: colors.textMeta,
   microBadge: colors.textPrimary,
   body: colors.textPrimary,

@@ -100,7 +100,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...typography.tokens.sectionLabel,
-    color: colors.textMuted,
+    color: colors.textMutedAccessible,
     paddingHorizontal: 16,
     marginBottom: 12,
   },

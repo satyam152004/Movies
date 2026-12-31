@@ -12,6 +12,7 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import {CatalogItem} from '../../data/models';
 import {colors, radius, typography} from '../../theme';
 import {formatDisplayTitle} from '../../utils/formatDisplayTitle';
+import {useRetryableImage} from '../../hooks/useRetryableImage';
 
 interface MovieCardProps {
   item: CatalogItem;
@@ -21,10 +22,25 @@ interface MovieCardProps {
   onWatchlistPress?: () => void;
   isWatchlisted?: boolean;
   rank?: number;
+  imageRetryNonce?: number;
 }
 
 export const MovieCard: React.FC<MovieCardProps> = React.memo(
-  ({item, onPress, width, rating, onWatchlistPress, isWatchlisted, rank}) => {
+  ({
+    item,
+    onPress,
+    width,
+    rating,
+    onWatchlistPress,
+    isWatchlisted,
+    rank,
+    imageRetryNonce = 0,
+  }) => {
+    const {
+      imageKey,
+      hasValidImage,
+      markFailed,
+    } = useRetryableImage(item.imageUrl, imageRetryNonce);
     const displayTitle = formatDisplayTitle(item.title).trim();
     const effectiveRating =
       rating !== undefined && rating > 0 ? rating : item.rating;
@@ -48,11 +64,13 @@ export const MovieCard: React.FC<MovieCardProps> = React.memo(
         accessibilityRole="button"
         accessibilityLabel={displayTitle}>
         <View style={styles.imageWrapper}>
-          {item.imageUrl ? (
+          {hasValidImage ? (
             <Image
+              key={imageKey}
               source={{uri: item.imageUrl}}
               style={styles.poster as ImageStyle}
               resizeMode="cover"
+              onError={markFailed}
             />
           ) : (
             <View style={styles.posterFallback}>

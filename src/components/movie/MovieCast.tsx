@@ -2,6 +2,7 @@ import React from 'react';
 import {View, Text, StyleSheet, ScrollView, Image} from 'react-native';
 import {colors, typography} from '../../theme';
 import {SkeletonProvider, SkeletonBone} from '../feedback/Skeletons';
+import {useRetryableImage} from '../../hooks/useRetryableImage';
 
 interface MovieCastProps {
   stars: string[];
@@ -16,6 +17,34 @@ const getInitials = (name: string) => {
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   }
   return parts[0] ? parts[0].slice(0, 2).toUpperCase() : '';
+};
+
+const CastAvatar: React.FC<{name: string; profileUrl?: string}> = ({
+  name,
+  profileUrl,
+}) => {
+  const validSourceUrl =
+    profileUrl && profileUrl.startsWith('http') ? profileUrl : undefined;
+  const {imageKey, hasValidImage, markFailed} =
+    useRetryableImage(validSourceUrl);
+
+  return (
+    <View style={styles.avatarWrapper}>
+      {hasValidImage ? (
+        <Image
+          key={imageKey}
+          source={{uri: validSourceUrl}}
+          style={styles.avatarImage}
+          accessibilityLabel={name}
+          onError={markFailed}
+        />
+      ) : (
+        <View style={styles.fallbackAvatar}>
+          <Text style={styles.fallbackText}>{getInitials(name)}</Text>
+        </View>
+      )}
+    </View>
+  );
 };
 
 export const MovieCast: React.FC<MovieCastProps> = ({
@@ -80,22 +109,10 @@ export const MovieCast: React.FC<MovieCastProps> = ({
           // Use real image if enriched profileUrl exists, otherwise use initials fallback
           const profileUrl =
             typeof item === 'string' ? undefined : item.profileUrl;
-          const hasImage = profileUrl && profileUrl.startsWith('http');
 
           return (
             <View key={idx} style={styles.castCard}>
-              <View style={styles.avatarWrapper}>
-                {hasImage ? (
-                  <Image
-                    source={{uri: profileUrl}}
-                    style={styles.avatarImage}
-                  />
-                ) : (
-                  <View style={styles.fallbackAvatar}>
-                    <Text style={styles.fallbackText}>{getInitials(name)}</Text>
-                  </View>
-                )}
-              </View>
+              <CastAvatar name={name} profileUrl={profileUrl} />
               <Text style={styles.actorName} numberOfLines={2}>
                 {name}
               </Text>

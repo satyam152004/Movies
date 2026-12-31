@@ -17,19 +17,20 @@ export const MovieCrew: React.FC<MovieCrewProps> = ({
   crew,
   fallbackDirector,
 }) => {
-  const rawCrew =
-    crew && crew.length > 0
-      ? crew
-      : fallbackDirector
-        ? [{name: fallbackDirector, job: 'Director'}]
-        : [];
-
   // Merge duplicate people who hold multiple roles (e.g. Director + Producer)
   const displayCrew = React.useMemo(() => {
+    const rawCrew =
+      crew && crew.length > 0
+        ? crew
+        : fallbackDirector
+          ? [{name: fallbackDirector, job: 'Director'}]
+          : [];
     const byName = new Map<string, {name: string; jobs: string[]}>();
     for (const member of rawCrew) {
       const cleanName = member.name?.trim();
-      if (!cleanName) continue;
+      if (!cleanName) {
+        continue;
+      }
       const key = cleanName.toLowerCase();
       const formattedJob =
         member.job.charAt(0).toUpperCase() + member.job.slice(1).toLowerCase();
@@ -46,7 +47,7 @@ export const MovieCrew: React.FC<MovieCrewProps> = ({
       name: entry.name,
       job: entry.jobs.join(', '),
     }));
-  }, [rawCrew]);
+  }, [crew, fallbackDirector]);
 
   if (displayCrew.length === 0) {
     return null;
@@ -86,7 +87,7 @@ const styles = StyleSheet.create({
   },
   crewJob: {
     ...typography.tokens.sectionLabel,
-    color: colors.textMuted,
+    color: colors.textMutedAccessible,
   },
   crewName: {
     ...typography.tokens.cardTitle,

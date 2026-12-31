@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {colors, radius} from '../../theme';
+import {colors, MIN_TOUCH_SIZE, radius} from '../../theme';
 
 const {DownloadModule} = NativeModules;
 
@@ -114,7 +114,6 @@ export const ExternalPlayerSheet: React.FC<ExternalPlayerSheetProps> = ({
                 <TouchableOpacity
                   onPress={onClose}
                   style={styles.closeBtn}
-                  hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
                   accessibilityRole="button"
                   accessibilityLabel="Close">
                   <Icon name="close" size={20} color={colors.textSecondary} />
@@ -171,7 +170,7 @@ export const ExternalPlayerSheet: React.FC<ExternalPlayerSheetProps> = ({
                           />
                         </View>
                         <View style={styles.appInfo}>
-                          <Text style={styles.appName} numberOfLines={1}>
+                          <Text style={styles.appName} numberOfLines={2}>
                             {app.appName}
                           </Text>
                           <Text style={styles.appSub}>External video player</Text>
@@ -257,9 +256,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
+    borderRadius: MIN_TOUCH_SIZE / 2,
     backgroundColor: colors.bgSurfaceHover,
     alignItems: 'center',
     justifyContent: 'center',
@@ -312,6 +311,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
   appRow: {
+    minHeight: MIN_TOUCH_SIZE,
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 12,
@@ -322,6 +322,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSubtle,
   },
   systemPickerRow: {
+    minHeight: MIN_TOUCH_SIZE,
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 12,

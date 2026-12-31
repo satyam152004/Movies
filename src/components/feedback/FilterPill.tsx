@@ -24,7 +24,7 @@ export const FilterPill: React.FC<FilterPillProps> = ({
     <TouchableOpacity
       onPress={onPress}
       activeOpacity={0.75}
-      hitSlop={{top: 4, bottom: 4, left: 2, right: 2}}
+      hitSlop={{top: 7, bottom: 7, left: 2, right: 2}}
       style={[
         styles.pill,
         active ? styles.pillActive : styles.pillInactive,
@@ -42,7 +42,7 @@ export const FilterPill: React.FC<FilterPillProps> = ({
 
 const styles = StyleSheet.create({
   pill: {
-    minHeight: 36,
+    minHeight: 34,
     paddingHorizontal: spacing.md,
     borderRadius: radius.round,
     borderWidth: 1,

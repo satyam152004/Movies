@@ -9,7 +9,7 @@ import {
   StatusBar,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {colors, radius, spacing, typography} from '../../theme';
+import {colors, MIN_TOUCH_SIZE, radius, spacing, typography} from '../../theme';
 
 interface BottomSheetProps {
   visible: boolean;
@@ -102,8 +102,8 @@ const styles = StyleSheet.create({
     paddingRight: spacing.sm,
   },
   closeBtn: {
-    width: 44,
-    height: 44,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: -10,

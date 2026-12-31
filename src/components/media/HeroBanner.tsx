@@ -10,8 +10,9 @@ import {
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {colors, radius, typography} from '../../theme';
+import {colors, radius, spacing, typography} from '../../theme';
 import {AppButton} from '../buttons/AppButton';
+import {useRetryableImage} from '../../hooks/useRetryableImage';
 
 const {height: SCREEN_HEIGHT} = Dimensions.get('window');
 export const HERO_HEIGHT = Math.min(Math.max(SCREEN_HEIGHT * 0.58, 450), 550);
@@ -31,6 +32,7 @@ interface HeroBannerProps {
   isWatchlisted?: boolean;
   onWatchlistPress?: () => void;
   isTrailerLoading?: boolean;
+  imageRetryNonce?: number;
 }
 
 export const HeroBanner: React.FC<HeroBannerProps> = ({
@@ -48,8 +50,14 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   isWatchlisted = false,
   onWatchlistPress,
   isTrailerLoading = false,
+  imageRetryNonce = 0,
 }) => {
   const displayImage = backdropUrl || imageUrl;
+  const {
+    imageKey,
+    hasValidImage,
+    markFailed,
+  } = useRetryableImage(displayImage, imageRetryNonce);
   const displayRes = resolution
     ? resolution.toLowerCase() === '2160p' || resolution.toLowerCase() === '4k'
       ? '4K'
@@ -58,14 +66,23 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
 
   return (
     <View style={styles.container}>
-      {displayImage ? (
+      {hasValidImage ? (
         <Image
+          key={imageKey}
           source={{uri: displayImage}}
           style={styles.image as ImageStyle}
           resizeMode="cover"
+          accessibilityLabel={`${title} banner`}
+          onError={markFailed}
         />
       ) : (
-        <View style={[styles.image, styles.fallback]} />
+        <View style={[styles.image, styles.fallback]}>
+          <Icon
+            name="film-outline"
+            size={40}
+            color={colors.textMutedAccessible}
+          />
+        </View>
       )}
       <LinearGradient
         pointerEvents="none"
@@ -156,7 +173,9 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
               ]}
               onPress={onWatchlistPress}
               activeOpacity={0.85}
+              hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
               accessibilityRole="button"
+              accessibilityState={{selected: isWatchlisted}}
               accessibilityLabel={
                 isWatchlisted ? 'Remove from watchlist' : 'Add to watchlist'
               }>
@@ -186,6 +205,8 @@ const styles = StyleSheet.create({
   },
   fallback: {
     backgroundColor: colors.bgSurfaceHover,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   gradientOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -193,9 +214,9 @@ const styles = StyleSheet.create({
   details: {
     position: 'absolute',
     bottom: 20,
-    left: 16,
-    right: 16,
-    gap: 8,
+    left: spacing.md,
+    right: spacing.md,
+    gap: spacing.sm,
   },
   badge: {
     backgroundColor: colors.accentPrimaryBg,
@@ -271,8 +292,8 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
-    gap: 12,
-    marginTop: 8,
+    gap: spacing.compact,
+    marginTop: spacing.sm,
   },
   heroActionBtn: {
     flex: 1,

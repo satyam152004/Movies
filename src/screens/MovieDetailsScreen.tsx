@@ -2,7 +2,6 @@ import React, {useState, useRef, useCallback, useEffect, useMemo} from 'react';
 import {
   StyleSheet,
   View,
-  ScrollView,
   Animated,
   Modal,
   TouchableOpacity,
@@ -24,7 +23,7 @@ import {CacheStorage} from '../services/storage/cache.storage';
 
 const {width: SCREEN_WIDTH} = Dimensions.get('window');
 
-import {colors, radius, typography, layout} from '../theme';
+import {colors, MIN_TOUCH_SIZE, radius, spacing, typography, layout} from '../theme';
 import {MovieHero} from '../components/movie/MovieHero';
 import {MovieInfo} from '../components/movie/MovieInfo';
 import {MovieActionButtons} from '../components/movie/MovieActionButtons';
@@ -160,12 +159,20 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   const [canGoBack, setCanGoBack] = useState<boolean>(false);
   const [currentUrl, setCurrentUrl] = useState<string>('');
   const [isBrowserLoading, setIsBrowserLoading] = useState<boolean>(false);
+  const [webViewError, setWebViewError] = useState<string | null>(null);
   const [preservedSize, setPreservedSize] = useState<string>('Unknown Size');
 
   const [galleryState, setGalleryState] = useState<{
     images: string[];
     index: number;
   } | null>(null);
+  const [failedGalleryImages, setFailedGalleryImages] = useState<
+    Record<string, boolean>
+  >({});
+
+  useEffect(() => {
+    setFailedGalleryImages({});
+  }, [movie.url]);
   const [isTrailerVisible, setIsTrailerVisible] = useState<boolean>(false);
   const galleryFlatListRef = useRef<FlatList>(null);
   const [allCatalogItems, setAllCatalogItems] = useState<CatalogItem[]>([]);
@@ -261,6 +268,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   // Scraper core operations
   const handleClose = useCallback(() => {
     setInteractiveUrl(null);
+    setWebViewError(null);
     interactiveBrowserTriggered.current = false;
     interactiveDownloadTriggeredRef.current = false;
   }, []);
@@ -323,6 +331,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
       interactiveBrowserTriggered.current = true;
 
       setPreservedSize(size || 'Unknown Size');
+      setWebViewError(null);
       setInteractiveUrl(url);
       setCurrentUrl(url);
       setCanGoBack(false);
@@ -372,6 +381,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
   }, [canGoBack]);
 
   const handleReload = useCallback(() => {
+    setWebViewError(null);
     interactiveWebViewRef.current?.reload();
   }, []);
 
@@ -643,7 +653,9 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
               <TouchableOpacity
                 style={styles.retryBtn}
                 onPress={onRetryLoad}
-                activeOpacity={0.8}>
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading movie details">
                 <Text style={styles.retryBtnText}>Retry</Text>
               </TouchableOpacity>
             )}
@@ -769,6 +781,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
               onPress={onToggleWatchlist}
               activeOpacity={0.7}
               accessibilityRole="button"
+              accessibilityState={{selected: isWatchlisted}}
               accessibilityLabel={
                 isWatchlisted ? 'Remove from watchlist' : 'Add to watchlist'
               }>
@@ -847,11 +860,30 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
               }}
               renderItem={({item}) => (
                 <View style={styles.gallerySlide}>
-                  <Image
-                    source={{uri: item}}
-                    style={styles.galleryImage}
-                    resizeMode="contain"
-                  />
+                  {item && !failedGalleryImages[item] ? (
+                    <Image
+                      source={{uri: item}}
+                      style={styles.galleryImage}
+                      resizeMode="contain"
+                      accessibilityLabel={`${formatDisplayTitle(movie.title)} image`}
+                      onError={() =>
+                        setFailedGalleryImages(prev =>
+                          prev[item] ? prev : {...prev, [item]: true},
+                        )
+                      }
+                    />
+                  ) : (
+                    <View style={styles.galleryFallback}>
+                      <Icon
+                        name="image-outline"
+                        size={48}
+                        color={colors.textMutedAccessible}
+                      />
+                      <Text style={styles.galleryFallbackText}>
+                        Image unavailable
+                      </Text>
+                    </View>
+                  )}
                 </View>
               )}
             />
@@ -869,7 +901,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
         onRequestClose={handleClose}>
         <StatusBar
           barStyle="light-content"
-          backgroundColor="#101217"
+          backgroundColor={colors.bgSurface}
           translucent={true}
           animated={true}
         />
@@ -877,8 +909,14 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
           <View style={styles.browserHeader}>
             <TouchableOpacity
               style={styles.browserHeaderBtn}
-              onPress={handleClose}>
-              <Text style={styles.browserHeaderBtnText}>✕ Close</Text>
+              onPress={handleClose}
+              hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}
+              accessibilityRole="button"
+              accessibilityLabel="Close browser">
+              <View style={styles.browserBtnRow}>
+                <Icon name="close" size={14} color={colors.textPrimary} />
+                <Text style={styles.browserHeaderBtnText}>Close</Text>
+              </View>
             </TouchableOpacity>
 
             <View style={styles.browserHeaderNav}>
@@ -886,24 +924,27 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
                 style={[
                   styles.browserHeaderBtn,
                   !canGoBack && styles.browserHeaderBtnDisabled,
-                  {marginLeft: 12},
                 ]}
                 disabled={!canGoBack}
                 onPress={handleBack}
-                hitSlop={{top: 12, bottom: 12, left: 4, right: 20}}>
-                <View
-                  style={{flexDirection: 'row', alignItems: 'center', gap: 4}}>
-                  <Icon name="chevron-back" size={14} color="#FFFFFF" />
+                hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}
+                accessibilityRole="button"
+                accessibilityState={{disabled: !canGoBack}}
+                accessibilityLabel="Go back">
+                <View style={styles.browserBtnRow}>
+                  <Icon name="chevron-back" size={14} color={colors.textPrimary} />
                   <Text style={styles.browserHeaderBtnText}>Back</Text>
                 </View>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={styles.browserHeaderBtn}
-                onPress={handleReload}>
-                <View
-                  style={{flexDirection: 'row', alignItems: 'center', gap: 4}}>
-                  <Icon name="reload" size={12} color="#FFFFFF" />
+                onPress={handleReload}
+                hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}
+                accessibilityRole="button"
+                accessibilityLabel="Reload page">
+                <View style={styles.browserBtnRow}>
+                  <Icon name="reload" size={12} color={colors.textPrimary} />
                   <Text style={styles.browserHeaderBtnText}>Reload</Text>
                 </View>
               </TouchableOpacity>
@@ -919,10 +960,12 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
 
             <TouchableOpacity
               style={styles.browserHeaderBtn}
-              onPress={handleOpenExternal}>
-              <View
-                style={{flexDirection: 'row', alignItems: 'center', gap: 4}}>
-                <Icon name="globe-outline" size={12} color="#FFFFFF" />
+              onPress={handleOpenExternal}
+              hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}
+              accessibilityRole="button"
+              accessibilityLabel="Open in external browser">
+              <View style={styles.browserBtnRow}>
+                <Icon name="globe-outline" size={12} color={colors.textPrimary} />
                 <Text style={styles.browserHeaderBtnText}>Browser</Text>
               </View>
             </TouchableOpacity>
@@ -946,6 +989,7 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
                 }}
                 onLoadStart={event => {
                   setIsBrowserLoading(true);
+                  setWebViewError(null);
                   handleInteractiveDownloadCandidate(event.nativeEvent.url);
                 }}
                 onLoadEnd={() => setIsBrowserLoading(false)}
@@ -961,11 +1005,34 @@ export const MovieDetailsScreen: React.FC<MovieDetailsScreenProps> = ({
                 }}
                 onError={syntheticEvent => {
                   setIsBrowserLoading(false);
+                  setWebViewError(
+                    syntheticEvent.nativeEvent.description ||
+                      'Could not load page. Check your connection and try again.',
+                  );
                   openExternalBrowserOnce(
                     syntheticEvent.nativeEvent.url || interactiveUrl,
                   );
                 }}
               />
+              {webViewError && (
+                <View style={styles.webViewErrorOverlay}>
+                  <Icon
+                    name="cloud-offline-outline"
+                    size={40}
+                    color={colors.statusWarning}
+                  />
+                  <Text style={styles.webViewErrorTitle}>Page failed to load</Text>
+                  <Text style={styles.webViewErrorSub}>{webViewError}</Text>
+                  <TouchableOpacity
+                    style={styles.webViewRetryBtn}
+                    onPress={handleReload}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry loading page">
+                    <Text style={styles.retryBtnText}>Retry</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
           ) : null}
         </SafeAreaView>
@@ -1108,14 +1175,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: spacing.md,
   },
   headerTitle: {
     ...typography.tokens.pageTitle,
     color: colors.textPrimary,
     flex: 1,
     textAlign: 'center',
-    marginHorizontal: 12,
+    marginHorizontal: spacing.compact,
   },
   headerButton: {
     width: 40,
@@ -1133,7 +1200,7 @@ const styles = StyleSheet.create({
   },
   headerRightActions: {
     flexDirection: 'row',
-    gap: 8,
+    gap: spacing.sm,
   },
   body: {
     flex: 1,
@@ -1150,8 +1217,8 @@ const styles = StyleSheet.create({
   galleryHeader: {
     position: 'absolute',
     top: Platform.OS === 'ios' ? 44 : (StatusBar.currentHeight || 24) + 10,
-    left: 16,
-    right: 16,
+    left: spacing.md,
+    right: spacing.md,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -1159,9 +1226,9 @@ const styles = StyleSheet.create({
   },
   galleryCounterBadge: {
     backgroundColor: colors.bgSurface,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 12,
+    paddingHorizontal: spacing.compact,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
   },
@@ -1189,13 +1256,22 @@ const styles = StyleSheet.create({
     width: SCREEN_WIDTH,
     height: '80%',
   },
+  galleryFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+  },
+  galleryFallbackText: {
+    ...typography.tokens.metaMedium,
+    color: colors.textMeta,
+  },
   galleryNavBtn: {
     position: 'absolute',
     top: '50%',
-    marginTop: -22,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    marginTop: -MIN_TOUCH_SIZE / 2,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
+    borderRadius: MIN_TOUCH_SIZE / 2,
     backgroundColor: colors.bgSurface,
     justifyContent: 'center',
     alignItems: 'center',
@@ -1204,30 +1280,39 @@ const styles = StyleSheet.create({
     zIndex: 20,
   },
   galleryNavLeft: {
-    left: 16,
+    left: spacing.md,
   },
   galleryNavRight: {
-    right: 16,
+    right: spacing.md,
   },
   modalContainer: {
     flex: 1,
     backgroundColor: colors.bgApp,
   },
   browserHeader: {
-    height: 48,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: colors.bgSurface,
-    paddingHorizontal: 12,
+    paddingHorizontal: spacing.compact,
+    paddingVertical: spacing.xs,
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSubtle,
   },
   browserHeaderBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.compact,
     borderRadius: radius.sm,
     backgroundColor: colors.bgSurfaceHover,
+  },
+  browserBtnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   browserHeaderBtnDisabled: {
     opacity: 0.3,
@@ -1239,13 +1324,42 @@ const styles = StyleSheet.create({
   browserHeaderNav: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: spacing.sm,
   },
   loaderIcon: {
-    marginLeft: 8,
+    marginStart: spacing.sm,
   },
   webViewWrapper: {
     flex: 1,
+  },
+  webViewErrorOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: colors.bgApp,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  webViewErrorTitle: {
+    ...typography.tokens.cardTitle,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  webViewErrorSub: {
+    ...typography.tokens.meta,
+    color: colors.textMeta,
+    textAlign: 'center',
+  },
+  webViewRetryBtn: {
+    marginTop: spacing.sm,
+    backgroundColor: colors.accentPrimary,
+    minHeight: MIN_TOUCH_SIZE,
+    minWidth: MIN_TOUCH_SIZE,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.sm,
   },
   flexOne: {
     flex: 1,
@@ -1257,10 +1371,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.statusWarningBorder,
     borderRadius: radius.md,
-    marginHorizontal: 16,
-    marginTop: 12,
-    padding: 12,
-    gap: 12,
+    marginHorizontal: spacing.md,
+    marginTop: spacing.compact,
+    padding: spacing.compact,
+    gap: spacing.compact,
   },
   loadErrorTitle: {
     ...typography.tokens.cardTitle,
@@ -1269,14 +1383,14 @@ const styles = StyleSheet.create({
   loadErrorSub: {
     ...typography.tokens.meta,
     color: colors.textMeta,
-    marginTop: 2,
+    marginTop: spacing.xxs,
   },
   retryBtn: {
     backgroundColor: colors.statusWarning,
-    minHeight: 36,
+    minHeight: MIN_TOUCH_SIZE,
     justifyContent: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 14,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
     borderRadius: radius.sm,
   },
   retryBtnText: {

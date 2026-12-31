@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import {TrailerVideo} from '../../data/models';
-import {colors, radius, typography} from '../../theme';
+import {colors, MIN_TOUCH_SIZE, radius, typography} from '../../theme';
 
 export interface SheetHandle {
   goBack: () => boolean;
@@ -196,7 +196,6 @@ export const TrailerSettingsSheet = forwardRef<
             {subPage !== 'root' ? (
               <TouchableOpacity
                 style={styles.headerIconBtn}
-                hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
                 onPress={() => setSubPage('root')}
                 accessibilityRole="button"
                 accessibilityLabel="Back to trailer options">
@@ -503,14 +502,14 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.borderSubtle,
   },
   headerIconBtn: {
-    width: 32,
-    height: 32,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerSpacer: {
-    width: 32,
-    height: 32,
+    width: MIN_TOUCH_SIZE,
+    height: MIN_TOUCH_SIZE,
   },
   headerTitle: {
     ...typography.tokens.cardTitle,

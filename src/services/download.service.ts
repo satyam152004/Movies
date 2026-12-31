@@ -1,4 +1,4 @@
-import {NativeModules} from 'react-native';
+import {NativeModules, PermissionsAndroid, Platform} from 'react-native';
 import {ScraperService} from './scraper.service';
 
 export interface DownloadRecord {
@@ -317,6 +317,17 @@ export class DownloadService {
       `Enqueuing download via system manager: ${fileName}`,
       'info',
     );
+
+    // 3b. Request notification permission on Android 13+ (best-effort)
+    if (Platform.OS === 'android' && Number(Platform.Version) >= 33) {
+      try {
+        await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+        );
+      } catch {
+        // Non-fatal: download still proceeds without notification permission
+      }
+    }
 
     // 4. Trigger native enqueue with persistent ID
     const id =

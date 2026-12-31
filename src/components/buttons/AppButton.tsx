@@ -94,7 +94,7 @@ export const AppButton: React.FC<AppButtonProps> = ({
       onPress={onPress}
       disabled={disabled || loading}
       activeOpacity={0.8}
-      hitSlop={size === 'sm' ? {top: 4, bottom: 4, left: 4, right: 4} : undefined}
+      hitSlop={size === 'sm' ? {top: 6, bottom: 6, left: 4, right: 4} : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel || title}
       accessibilityState={{disabled: disabled || loading}}>
@@ -123,14 +123,17 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   sizeLg: {
-    height: 48,
+    minHeight: 48,
+    paddingVertical: spacing.xs,
   },
   sizeMd: {
-    height: 44,
+    minHeight: 44,
+    paddingVertical: spacing.xs,
   },
   sizeSm: {
-    height: 38,
+    minHeight: 36,
     paddingHorizontal: spacing.sm + 4,
+    paddingVertical: spacing.xxs,
   },
   primary: {
     backgroundColor: colors.accentPrimarySolid,

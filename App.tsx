@@ -1,15 +1,11 @@
-import React, {useState, useEffect, useMemo, useCallback, useRef} from 'react';
+import React, {useState, useEffect, useCallback, useRef} from 'react';
 import {
-  SafeAreaView,
   StatusBar,
   StyleSheet,
   View,
   Text,
   TouchableOpacity,
   Alert,
-  ActivityIndicator,
-  ScrollView,
-  Switch,
   FlatList,
   Image,
   BackHandler,
@@ -41,7 +37,6 @@ import {
 } from './src/services/downloadPreparation.service';
 import {DownloadPreparationPill} from './src/components/feedback/DownloadPreparationPill';
 import {MovieDownloads} from './src/components/movie/MovieDownloads';
-import {UrlDiscoveryService} from './src/services/urlDiscovery.service';
 import {TmdbService} from './src/services/tmdb.service';
 import {colors, radius, spacing, zIndex, layout} from './src/theme';
 import {MovieCard} from './src/components/cards/MovieCard';
@@ -378,6 +373,7 @@ function App(): React.JSX.Element {
     return false;
   }, [triggerDetailExitAnimation, triggerCollectionExitAnimation]);
 
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- reserved for debug console toggle
   const [isConsoleVisible, setIsConsoleVisible] = useState(false);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
   const [prepState, setPrepState] = useState<DownloadPrepState>(() =>
@@ -388,12 +384,16 @@ function App(): React.JSX.Element {
     return DownloadPreparationService.getInstance().subscribe(setPrepState);
   }, []);
   const [watchlist, setWatchlist] = useState<CatalogItem[]>([]);
+  // Unfinished preferences: persisted & restored in PreferencesStorage, not yet wired to UI/player/downloader
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [videoQuality, setVideoQuality] = useState<'high' | 'medium' | 'low'>(
     'high',
   );
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [downloadQuality, setDownloadQuality] = useState<
     '1080p' | '720p' | '480p'
   >('1080p');
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [wifiOnly, setWifiOnly] = useState<boolean>(true);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [isConfigLoaded, setIsConfigLoaded] = useState(false);
@@ -474,11 +474,14 @@ function App(): React.JSX.Element {
     loadSettings();
   }, []);
 
+  // Unfinished preference handlers kept intact for future Settings integration
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const handleUpdateVideoQuality = async (val: 'high' | 'medium' | 'low') => {
     setVideoQuality(val);
     await PreferencesStorage.saveVideoQuality(val);
   };
 
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const handleUpdateDownloadQuality = async (
     val: '1080p' | '720p' | '480p',
   ) => {
@@ -486,6 +489,7 @@ function App(): React.JSX.Element {
     await PreferencesStorage.saveDownloadQuality(val);
   };
 
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const handleToggleWifiOnly = async (val: boolean) => {
     setWifiOnly(val);
     await PreferencesStorage.saveWifiOnly(val);

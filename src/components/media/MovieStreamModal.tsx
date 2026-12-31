@@ -501,16 +501,29 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
         immersiveTimerRef.current = null;
       }
     };
+    // stageW/stageH are read only when opening to set initial immersive mode;
+    // rotating during playback must not re-run brightness/volume/noisy setup or cleanup.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, clearHideTimer]);
 
   useEffect(() => {
     return () => {
       clearHideTimer();
-      if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
-      if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
-      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
-      if (rippleClearTimerRef.current) clearTimeout(rippleClearTimerRef.current);
-      if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current);
+      if (hudTimerRef.current) {
+        clearTimeout(hudTimerRef.current);
+      }
+      if (tapTimerRef.current) {
+        clearTimeout(tapTimerRef.current);
+      }
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+      }
+      if (rippleClearTimerRef.current) {
+        clearTimeout(rippleClearTimerRef.current);
+      }
+      if (sleepTimerRef.current) {
+        clearTimeout(sleepTimerRef.current);
+      }
       DeviceControlModule?.resetBrightness?.();
       DeviceControlModule?.setNoisyListenerEnabled?.(false);
       DeviceControlModule?.setMediaVolumeStream?.(false);
@@ -1459,13 +1472,12 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
           <View
             style={[
               styles.controlsOverlay,
+              stageH > stageW && styles.controlsOverlayPortrait,
               stageH > stageW && {
                 paddingTop:
                   (Platform.OS === 'android'
                     ? StatusBar.currentHeight || 28
                     : 48) + 8,
-                paddingHorizontal: 16,
-                paddingBottom: Platform.OS === 'android' ? 24 : 34,
               },
             ]}
             pointerEvents="box-none">
@@ -1558,7 +1570,7 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
                 <Text style={styles.seekDeltaText}>-10s</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.playPauseBtn, isLoading && {opacity: 0}]}
+                style={[styles.playPauseBtn, isLoading && styles.playPauseBtnHidden]}
                 disabled={isLoading}
                 onPress={() => {
                   setPaused(p => !p);
@@ -1886,7 +1898,7 @@ export const MovieStreamModal: React.FC<MovieStreamModalProps> = ({
                             onSelectQuality(opt.link);
                           }
                         }}>
-                        <View style={{flex: 1, marginRight: 8}}>
+                        <View style={styles.popupRowTextCol}>
                           <Text
                             style={[
                               styles.popupRowText,
@@ -2567,5 +2579,16 @@ const styles = StyleSheet.create({
   browserBtnText: {
     ...typography.tokens.metaMedium,
     color: colors.textPrimary,
+  },
+  controlsOverlayPortrait: {
+    paddingHorizontal: 16,
+    paddingBottom: Platform.OS === 'android' ? 24 : 34,
+  },
+  playPauseBtnHidden: {
+    opacity: 0,
+  },
+  popupRowTextCol: {
+    flex: 1,
+    marginRight: 8,
   },
 });

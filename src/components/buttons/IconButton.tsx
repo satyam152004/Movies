@@ -7,7 +7,7 @@ import {
   TextStyle,
   Insets,
 } from 'react-native';
-import {colors, radius, typography} from '../../theme';
+import {colors, MIN_TOUCH_SIZE, radius, typography} from '../../theme';
 
 interface IconButtonProps {
   icon: string;
@@ -19,8 +19,6 @@ interface IconButtonProps {
   hitSlop?: Insets;
 }
 
-const DEFAULT_HIT_SLOP: Insets = {top: 4, bottom: 4, left: 4, right: 4};
-
 export const IconButton: React.FC<IconButtonProps> = ({
   icon,
   onPress,
@@ -28,7 +26,7 @@ export const IconButton: React.FC<IconButtonProps> = ({
   iconStyle,
   disabled = false,
   accessibilityLabel,
-  hitSlop = DEFAULT_HIT_SLOP,
+  hitSlop,
 }) => {
   return (
     <TouchableOpacity
@@ -47,8 +45,8 @@ export const IconButton: React.FC<IconButtonProps> = ({
 
 const styles = StyleSheet.create({
   base: {
-    width: 44,
-    height: 44,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
     borderRadius: radius.compactControl,
     backgroundColor: colors.bgSurface,
     justifyContent: 'center',

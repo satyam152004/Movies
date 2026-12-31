@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import {ResizeMode} from 'react-native-video';
 import Icon from 'react-native-vector-icons/Ionicons';
-import {colors, radius, typography} from '../../theme';
+import {colors, MIN_TOUCH_SIZE, radius, typography} from '../../theme';
 
 export type ScreenRatioMode = 'fit' | 'fill' | 'original' | 'stretch';
 export type StandardRatioMode =
@@ -371,9 +371,9 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.borderSubtle,
   },
   backBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
+    borderRadius: MIN_TOUCH_SIZE / 2,
     backgroundColor: colors.bgSurfaceHover,
     alignItems: 'center',
     justifyContent: 'center',
@@ -403,9 +403,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   screenCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
+    borderRadius: MIN_TOUCH_SIZE / 2,
     backgroundColor: colors.bgSurfaceHover,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
@@ -468,9 +468,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   zoomStepBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    minWidth: MIN_TOUCH_SIZE,
+    minHeight: MIN_TOUCH_SIZE,
+    borderRadius: MIN_TOUCH_SIZE / 2,
     backgroundColor: colors.bgSurfaceHover,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
@@ -490,7 +490,8 @@ const styles = StyleSheet.create({
   },
   resetChip: {
     paddingHorizontal: 12,
-    height: 34,
+    minHeight: MIN_TOUCH_SIZE,
+    minWidth: MIN_TOUCH_SIZE,
     borderRadius: radius.sm,
     backgroundColor: colors.bgSurfaceHover,
     borderWidth: 1,

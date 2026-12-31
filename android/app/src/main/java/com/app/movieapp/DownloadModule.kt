@@ -29,30 +29,176 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
 
     companion object {
         private const val TAG = "DownloadModule"
+        private const val NOTIFICATION_THROTTLE_MS = 800L
         val executor = Executors.newFixedThreadPool(4)
         val activeTasks = ConcurrentHashMap<String, DownloadTask>()
+        @Volatile private var lastNotificationUpdateMs: Long = 0L
+
+        private fun formatBytes(bytes: Long): String {
+            if (bytes <= 0L) return "0 MB"
+            val mb = bytes / (1024.0 * 1024.0)
+            return if (mb >= 1024.0) {
+                String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+            } else {
+                String.format(java.util.Locale.US, "%.1f MB", mb)
+            }
+        }
+
+        private fun buildNotificationPayload(context: Context): Pair<String, Triple<String, Int, String?>> {
+            val runningTasks = activeTasks.values.filter {
+                it.status == "RUNNING" || it.status == "PENDING" || it.status == "RETRYING"
+            }
+            if (runningTasks.isEmpty()) {
+                return Pair("Downloading Movies", Triple("Preparing…", -1, null))
+            }
+
+            val primary = runningTasks.firstOrNull { it.status == "RUNNING" } ?: runningTasks.first()
+            val title = if (runningTasks.size == 1) {
+                primary.title.ifBlank { "Downloading Movie" }
+            } else {
+                "Downloading ${runningTasks.size} movies"
+            }
+
+            val totalBytes = runningTasks.sumOf { if (it.bytesTotal > 0L) it.bytesTotal else 0L }
+            val downloadedBytes = runningTasks.sumOf { it.bytesDownloaded }
+            val totalSpeed = runningTasks.sumOf { it.speedBytesPerSec }
+
+            val progress = if (runningTasks.size == 1) {
+                if (primary.bytesTotal > 0L) {
+                    ((primary.bytesDownloaded * 100L) / primary.bytesTotal).toInt().coerceIn(0, 100)
+                } else {
+                    -1
+                }
+            } else if (totalBytes > 0L) {
+                ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+            } else {
+                -1
+            }
+
+            val subtext = when {
+                primary.status == "RETRYING" && runningTasks.size == 1 ->
+                    "Retrying connection…"
+                progress >= 0 && runningTasks.size == 1 -> {
+                    val speedPart = if (primary.speedBytesPerSec > 0L) {
+                        " · ${formatBytes(primary.speedBytesPerSec)}/s"
+                    } else {
+                        ""
+                    }
+                    "$progress% · ${formatBytes(primary.bytesDownloaded)} / ${formatBytes(primary.bytesTotal)}$speedPart"
+                }
+                progress >= 0 -> {
+                    val speedPart = if (totalSpeed > 0L) " · ${formatBytes(totalSpeed)}/s" else ""
+                    "$progress% · ${formatBytes(downloadedBytes)} / ${formatBytes(totalBytes)}$speedPart"
+                }
+                downloadedBytes > 0L -> "Downloaded ${formatBytes(downloadedBytes)}…"
+                else -> "Connecting…"
+            }
+
+            val actionTaskId = if (runningTasks.size == 1) primary.id else null
+            return Pair(title, Triple(subtext, progress, actionTaskId))
+        }
+
+        fun updateServiceState(context: Context) {
+            val hasActive = activeTasks.values.any {
+                it.status == "RUNNING" || it.status == "PENDING" || it.status == "RETRYING"
+            }
+            if (hasActive) {
+                val (title, details) = buildNotificationPayload(context)
+                val (subtext, progress, taskId) = details
+                val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                    action = DownloadForegroundService.ACTION_START
+                    putExtra(DownloadForegroundService.EXTRA_TITLE, title)
+                    putExtra(DownloadForegroundService.EXTRA_SUBTEXT, subtext)
+                    putExtra(DownloadForegroundService.EXTRA_PROGRESS, progress)
+                    if (taskId != null) {
+                        putExtra(DownloadForegroundService.EXTRA_TASK_ID, taskId)
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } else {
+                val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                    action = DownloadForegroundService.ACTION_STOP
+                }
+                context.startService(intent)
+            }
+        }
+
+        fun pushProgressNotification(context: Context, force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            if (!force && now - lastNotificationUpdateMs < NOTIFICATION_THROTTLE_MS) {
+                return
+            }
+            val hasActive = activeTasks.values.any {
+                it.status == "RUNNING" || it.status == "PENDING" || it.status == "RETRYING"
+            }
+            if (!hasActive) {
+                return
+            }
+            lastNotificationUpdateMs = now
+            val (title, details) = buildNotificationPayload(context)
+            val (subtext, progress, taskId) = details
+            val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                action = DownloadForegroundService.ACTION_UPDATE_PROGRESS
+                putExtra(DownloadForegroundService.EXTRA_TITLE, title)
+                putExtra(DownloadForegroundService.EXTRA_SUBTEXT, subtext)
+                putExtra(DownloadForegroundService.EXTRA_PROGRESS, progress)
+                if (taskId != null) {
+                    putExtra(DownloadForegroundService.EXTRA_TASK_ID, taskId)
+                }
+            }
+            try {
+                context.startService(intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to push progress notification: ${e.message}")
+            }
+        }
+
+        fun notifyTaskFinished(context: Context, task: DownloadTask, isSuccess: Boolean) {
+            val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                action = DownloadForegroundService.ACTION_NOTIFY_FINISHED
+                putExtra(DownloadForegroundService.EXTRA_TASK_ID, task.id)
+                putExtra(DownloadForegroundService.EXTRA_TITLE, task.title.ifBlank { task.filename })
+                putExtra(DownloadForegroundService.EXTRA_IS_SUCCESS, isSuccess)
+            }
+            try {
+                context.startService(intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to post finished notification: ${e.message}")
+            }
+        }
+
+        fun pauseTaskFromNotification(context: Context, id: String) {
+            val task = activeTasks[id] ?: return
+            task.isPaused = true
+            task.future?.cancel(true)
+            task.status = "PAUSED"
+            task.speedBytesPerSec = 0L
+            DownloadTaskPersistence.saveTasks(context, activeTasks)
+            updateServiceState(context)
+        }
+
+        fun cancelTaskFromNotification(context: Context, id: String) {
+            val task = activeTasks[id]
+            if (task != null) {
+                task.isCancelled = true
+                task.future?.cancel(true)
+                task.status = "CANCELLED"
+                task.speedBytesPerSec = 0L
+                activeTasks.remove(id)
+                DownloadTaskPersistence.saveTasks(context, activeTasks)
+                task.temporaryFile.let { if (it.exists()) it.delete() }
+                task.destinationFile.let { if (it.exists()) it.delete() }
+            }
+            updateServiceState(context)
+        }
     }
 
     private fun updateServiceState() {
-        val context = reactApplicationContext
-        val hasActive = activeTasks.values.any { 
-            it.status == "RUNNING" || it.status == "PENDING" || it.status == "RETRYING" 
-        }
-        if (hasActive) {
-            val intent = Intent(context, DownloadForegroundService::class.java).apply {
-                action = DownloadForegroundService.ACTION_START
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-        } else {
-            val intent = Intent(context, DownloadForegroundService::class.java).apply {
-                action = DownloadForegroundService.ACTION_STOP
-            }
-            context.startService(intent)
-        }
+        updateServiceState(reactApplicationContext)
     }
 
     private fun recoverTasks() {
@@ -91,7 +237,8 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
         @Volatile var retryCount: Int = 0
         @Volatile var lastUpdated: Long = System.currentTimeMillis()
         @Volatile var addedAt: Long = System.currentTimeMillis()
-        
+        @Volatile var speedBytesPerSec: Long = 0L
+
         var future: Future<*>? = null
         @Volatile var isPaused: Boolean = false
         @Volatile var isCancelled: Boolean = false
@@ -259,17 +406,22 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
                     inputStream = BufferedInputStream(activeConnection.inputStream)
                     val buffer = ByteArray(8192)
                     var bytesRead: Int
+                    var speedSampleTimeMs = System.currentTimeMillis()
+                    var speedSampleBytes = task.bytesDownloaded
+                    pushProgressNotification(reactApplicationContext, force = true)
 
                     while (true) {
                         if (task.isPaused) {
                             Log.d(TAG, "[DOWNLOAD_PAUSED] Task ${task.id} was paused manually")
                             task.status = "PAUSED"
+                            task.speedBytesPerSec = 0L
                             success = true
                             break
                         }
                         if (task.isCancelled) {
                             Log.d(TAG, "[DOWNLOAD_CANCELLED] Task ${task.id} was cancelled manually")
                             task.status = "CANCELLED"
+                            task.speedBytesPerSec = 0L
                             success = true
                             break
                         }
@@ -277,12 +429,22 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
                         if (bytesRead == -1) {
                             Log.d(TAG, "[DOWNLOAD_COMPLETE] Stream EOF reached for task ${task.id}")
                             task.status = "SUCCESSFUL"
+                            task.speedBytesPerSec = 0L
                             success = true
                             break
                         }
                         outputStream.write(buffer, 0, bytesRead)
                         task.bytesDownloaded += bytesRead
-                        task.lastUpdated = System.currentTimeMillis()
+                        val now = System.currentTimeMillis()
+                        task.lastUpdated = now
+                        val elapsedMs = now - speedSampleTimeMs
+                        if (elapsedMs >= 1000L) {
+                            val deltaBytes = task.bytesDownloaded - speedSampleBytes
+                            task.speedBytesPerSec = (deltaBytes * 1000L) / elapsedMs
+                            speedSampleTimeMs = now
+                            speedSampleBytes = task.bytesDownloaded
+                        }
+                        pushProgressNotification(reactApplicationContext, force = false)
                     }
                 }
             } catch (e: Exception) {
@@ -302,7 +464,9 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
                 } else {
                     Log.d(TAG, "[RETRY] Retrying task ${task.id} in ${delay / 1000} seconds...")
                     task.status = "RETRYING"
+                    task.speedBytesPerSec = 0L
                     DownloadTaskPersistence.saveTasks(reactApplicationContext, activeTasks)
+                    pushProgressNotification(reactApplicationContext, force = true)
                     try {
                         Thread.sleep(delay)
                     } catch (ie: InterruptedException) {
@@ -350,6 +514,11 @@ class DownloadModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
 
         DownloadTaskPersistence.saveTasks(reactApplicationContext, activeTasks)
         updateServiceState()
+        if (task.status == "SUCCESSFUL") {
+            notifyTaskFinished(reactApplicationContext, task, isSuccess = true)
+        } else if (task.status == "FAILED") {
+            notifyTaskFinished(reactApplicationContext, task, isSuccess = false)
+        }
     }
 
     private fun getMimeType(filename: String): String {

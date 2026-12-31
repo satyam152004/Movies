@@ -34,9 +34,12 @@ export const colors = {
   elevated: '#161922',
   border: '#272C38',
   textSecondary: '#B4B4B8',
+  brand: '#8B5CF6',
+  focus: '#A78BFA',
   primary: '#8B5CF6',
   success: '#10B981',
   warning: '#F59E0B',
+  error: '#EF4444',
   danger: '#EF4444',
 
   black: '#000000',

@@ -4,14 +4,10 @@ import {
   Text,
   View,
   TouchableOpacity,
-  ScrollView,
   Alert,
   FlatList,
   Platform,
-  StatusBar,
-  Image,
   TextInput,
-  Linking,
   NativeModules,
 } from 'react-native';
 import {CacheStorage} from '../services/storage/cache.storage';
@@ -382,6 +378,8 @@ export const DownloadManagerScreen: React.FC<DownloadManagerProps> = ({
                 onChangeText={setSearchQuery}
                 placeholder="Search downloads..."
                 placeholderTextColor={colors.textSecondary}
+                returnKeyType="search"
+                accessibilityLabel="Search downloads"
                 autoFocus
               />
             </View>
@@ -634,7 +632,7 @@ const styles = StyleSheet.create({
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: spacing.sm,
   },
   headerIconBtn: {
     width: 40,
@@ -653,7 +651,7 @@ const styles = StyleSheet.create({
     padding: 0,
   },
   tabsContainer: {
-    paddingVertical: 10,
+    paddingVertical: spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSubtle,
   },
@@ -662,11 +660,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
+    gap: spacing.xs,
   },
   compactPill: {
     flex: 1,
-    paddingHorizontal: 6,
+    paddingHorizontal: spacing.xs,
     minHeight: 34,
   },
   emptyBrowseBtn: {
@@ -748,32 +746,34 @@ const styles = StyleSheet.create({
     color: colors.textMeta,
   },
   listHeaderContainer: {
-    paddingTop: 2,
+    paddingTop: spacing.xxs,
   },
   sectionContainer: {
-    marginBottom: 12,
+    marginBottom: spacing.compact,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: spacing.xs,
   },
   sectionHeaderTitle: {
     ...typography.tokens.pageTitle,
     color: colors.textPrimary,
   },
   viewAllBtn: {
+    minHeight: 32,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    justifyContent: 'center',
+    gap: spacing.xxs,
   },
   viewAllText: {
     ...typography.tokens.button,
     color: colors.accentPrimary,
   },
   sectionListGap: {
-    gap: 12,
+    gap: spacing.compact,
   },
   emptyTabContainer: {
     flex: 1,
@@ -785,7 +785,7 @@ const styles = StyleSheet.create({
   listContent: {
     flexGrow: 1,
     padding: spacing.md,
-    gap: 16,
+    gap: spacing.md,
     paddingBottom: layout.bottomBarClearance,
   },
   gridListContent: {
@@ -889,8 +889,8 @@ const styles = StyleSheet.create({
   sectionHeaderDownloaded: {
     ...typography.tokens.pageTitle,
     color: colors.textPrimary,
-    marginBottom: -4,
-    marginTop: 6,
+    marginBottom: -spacing.xs,
+    marginTop: spacing.xs,
   },
 });
 
